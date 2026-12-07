@@ -1315,7 +1315,7 @@ def _calendar_script_tasks():
           "stop appearing for everyone. Use Preview (dry run) first. Was Ross "
           "Scroggs' DeleteFutureEvents.py (GAM-Scripts) - GAM does it now.",
           "user {email} delete events primary after {start} matchfield organizeremail "
-          "{email} {doit}",
+          "{email!exact} {doit}",
           [F("User email (the organizer)", "email"),
            F("From (now, or a date like 2026-12-01)", "start", default="now")],
           destructive=True),
@@ -5013,10 +5013,11 @@ TASKS = {
   T("Remove an event from EVERYONE's calendar (phishing invite) (DESTRUCTIVE)",
     "Deletes a calendar event from the PRIMARY calendar of every user (or a "
     "narrower scope) - built for a phishing or spam calendar invite. It matches "
-    "by the ORGANIZER'S email (the address that sent the invite), so it clears "
+    "by the ORGANIZER'S email (the address that sent the invite, typed in full - "
+    "only that exact address matches), so it clears "
     "every copy of that invite at once. This cannot be undone. Default scope is "
     "ALL users; narrow it to run faster.",
-    "{mailscope:scopetype:scopeval} delete events primary matchfield organizeremail {organizer} {doit}",
+    "{mailscope:scopetype:scopeval} delete events primary matchfield organizeremail {organizer!exact} {doit}",
     [F("Organizer/sender email of the invite", "organizer"),
      F("Scope", "scopetype", valuemap={"All users": "all",
        "Specific domain(s)": "domains", "An OU and its sub-OUs": "ou_and_children",
@@ -6091,9 +6092,10 @@ TASKS = {
      F("Copy TO Shared Drive (name or ID)", "target"),
           F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)]),
   T("Sync Shared Drive members - exact match (DESTRUCTIVE)",
-    "Makes a Shared Drive's members EXACTLY match another's: missing members "
-    "are added and extra members are REMOVED. Runs as the admin you name "
-    "(with admin access), the same as GAM's own form of this command.",
+    "Makes the SECOND Shared Drive's members EXACTLY match the FIRST's: "
+    "missing members are added and extra members are REMOVED from the second "
+    "drive. The first drive is not changed. Runs as the admin you name (with "
+    "admin access), the same as GAM's own form of this command.",
     # FIX 2.72: in GAM 7.48.14 the top-level 'gam sync shareddriveacls'
     # crashes (TypeError: copySyncSharedDriveACLs() missing 'users' - the
     # 'sync' table calls it without the admin that 'copy' passes). The user
@@ -6101,8 +6103,10 @@ TASKS = {
     "user {admin} sync shareddriveacls {shareddrive:source} with "
     "{shareddrive:target} asadmin",
     [F("Admin email (GAM runs this as that admin)", "admin"),
-     F("Shared Drive to CHANGE (name or ID)", "source"),
-     F("Match the members of (name or ID)", "target"),
+     # FIX 3.08: GAM reads the FIRST drive and changes the SECOND ('sync A
+     # with B' alters B). The labels used to say the opposite.
+     F("Copy the members FROM - not changed (name or ID)", "source"),
+     F("Shared Drive to CHANGE (name or ID)", "target"),
           F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)],
     destructive=True),
   T("Shared Drive details (admin)",
@@ -12063,7 +12067,9 @@ def event_attendees_steps(values, folder, stamp):
     if domains:
         argv += ["matchfield", "attendeesdomainlist", ",".join(domains)]
     if emails:
-        argv += ["matchfield", "attendees", ",".join(emails)]
+        # 3.08: 'matchfield attendees a,b' means ALL of them are invited, which
+        # left out events with only one. The pattern form means ANY of them.
+        argv += ["matchfield", "attendeespattern", contact_address_pattern(emails)]
     argv += ["fields", "id,summary,start,end,status,organizer,attendees"]
     return [("List the events and their attendees", argv)], files, domains, emails
 
@@ -14898,6 +14904,122 @@ CHANGE_OPTION_WORDS = {"uploadattachments"}
 FILE_RUNNER_WORDS = {"batch", "tbatch"}
 
 
+# 3.08: words that narrow which events GAM acts on (GAM 7.54's event selection).
+EVENT_SELECT_WORDS = {
+    "event", "events", "id", "eventid", "q", "query", "eventquery", "matchfield",
+    "after", "before", "starttime", "endtime", "timemin", "timemax", "updated",
+    "updatedmin", "eventtype", "eventtypes", "privateextendedproperty",
+    "sharedextendedproperty",
+}
+# Selection words that narrow nothing, so they may come first.
+EVENT_FLAG_WORDS = {
+    "includedeleted", "includehidden", "showdeletedevents",
+    "showhiddeninvitations", "singleevents",
+}
+# 'events <one of these> ...' reads the event IDs from a list.
+LIST_SOURCE_WORDS = {
+    "file", "csv", "csvfile", "datafile", "csvdata", "csvdatafile", "csvkmd",
+    "csvsubkey",
+}
+EVENT_SELECTION_NEEDED = (
+    "Start the box by saying WHICH events, for example  query \"Fire Drill\"  or  "
+    "eventid <id>  or  after 2026-12-01. Without that GAM acts on EVERY event on "
+    "the calendar.")
+MESSAGE_CHANGE_VERBS = {"delete", "trash", "modify", "archive", "spam", "untrash",
+                        "export", "forward"}
+# Set to the GAM version that fixes GAM issue #2072; None = not fixed yet.
+GAM_2072_FIXED = None
+
+
+def _gam_words(argv):
+    # GAM ignores case and underscores in its keywords.
+    return [str(a).lower().replace("_", "") for a in argv]
+
+
+def selects_events(tokens):
+    # True when the typed text starts by narrowing which events are meant.
+    words = _gam_words(tokens)
+    i = 0
+    while i < len(words):
+        if words[i] in EVENT_FLAG_WORDS:
+            i += 1
+            if i < len(words) and words[i] in ("true", "false"):
+                i += 1
+        elif words[i] == "maxinstances":
+            i += 2
+        else:
+            return words[i] in EVENT_SELECT_WORDS
+    return False
+
+
+def ignored_match_pattern(argv):
+    # True for a message/thread CHANGE command that carries a pattern GAM
+    # only applies to print and show (GAM issue #2072).
+    words = _gam_words(argv)
+    if not ({"sendermatchpattern", "labelmatchpattern"} & set(words)):
+        return False
+    return any(words[i] in MESSAGE_CHANGE_VERBS
+               and words[i + 1] in ("message", "messages", "thread", "threads")
+               for i in range(len(words) - 1))
+
+
+def broad_target_warning(argv, gam_version=""):
+    # A warning for a command that would act on far more than it looks like
+    # (GAM issue #2072), or "".
+    have = version_tuple(gam_version)
+    if GAM_2072_FIXED and have and have >= GAM_2072_FIXED:
+        return ""
+    words = _gam_words(argv)
+    for i, word in enumerate(words):
+        following = words[i + 1] if i + 1 < len(words) else ""
+        rest = words[i + 2:]
+        events = word in ("delete", "purge", "move", "update") and following in ("event", "events")
+        old_form = word in ("deleteevent", "moveevent")
+        if old_form:
+            rest = words[i + 1:]
+        if events or old_form:
+            if not EVENT_SELECT_WORDS & set(rest):
+                return ("WARNING: this command does not say WHICH events, so GAM "
+                        "acts on EVERY event on the calendar.")
+            for j, item in enumerate(rest[:-1]):
+                if item in ("event", "events") and rest[j + 1] in LIST_SOURCE_WORDS:
+                    return ("WARNING - GAM bug (#2072): if that list of event IDs "
+                            "is empty, GAM acts on EVERY event on the calendar. "
+                            "Check the file has rows first.")
+    if {"matchusers", "ifusers"} & set(words) and {"mobile", "mobiles"} & set(words):
+        return ("WARNING - GAM bug (#2072): if the matchusers list is empty (for "
+                "example a group with no members), GAM acts on EVERY device the "
+                "query finds.")
+    if "query:" in [w.strip() for w in words] and {"device", "deviceuser"} & set(words):
+        return ("WARNING - GAM bug (#2072): 'query:' with nothing after it "
+                "selects EVERY device.")
+    if ignored_match_pattern(argv):
+        return ("WARNING - GAM bug (#2072): GAM ignores sendermatchpattern / "
+                "labelmatchpattern for this command and acts on EVERY message "
+                "the search finds.")
+    return ""
+
+
+def _mark_single_target_boxes():
+    # 3.08: flags build_command checks. Names and templates are unchanged.
+    device = re.compile(r"(update mobile|delete mobile|(approve|block|wipe|cancelwipe|delete) deviceuser"
+                        r"|(wipe|cancelwipe|delete) device) \{")
+    events = ("calendars {cal} update events", "calendars {cal} delete events",
+              "calendars {cal} move events", "user {email} purge events {cal}")
+    for tasks in TASKS.values():
+        for task in tasks:
+            template = task.get("template") or ""
+            for f in task.get("fields", []):
+                if device.match(template) and f["key"] in ("resourceid", "deviceid", "deviceuserid"):
+                    f["noquery"] = True
+                if template in events and f.get("rawappend"):
+                    f["eventsel"] = True
+                    f["required"] = True
+
+
+_mark_single_target_boxes()
+
+
 def classify_command(argv):
     # Returns (kind, words): kind is "destructive", "unknown", "changes" or
     # "read-only"; words are the words that decided it.
@@ -14962,7 +15084,7 @@ def known_gam_bug(argv, gam_version=""):
     # GAM printed "Not Deleted: Use the doit argument".
     have = version_tuple(gam_version)
     if have and have >= (7, 48, 21):
-        return ""
+        return broad_target_warning(argv, gam_version)
     words = [str(a).lower().replace("_", "") for a in argv]
     for i in range(len(words) - 1):
         if words[i] == "purge" and words[i + 1] in ("events", "event") \
@@ -14971,7 +15093,7 @@ def known_gam_bug(argv, gam_version=""):
                     "'purge events' without doit STILL permanently deletes "
                     "the matched events, even though GAM says 'Not Deleted'. "
                     "It is not a preview. Update GAM to 7.48.21 or newer.")
-    return ""
+    return broad_target_warning(argv, gam_version)
 
 
 def command_kind_text(kind, words):
@@ -15327,6 +15449,12 @@ def build_command(task, values, tz=None, dry_run=False):
     # 2.93: pasted curly quotes / invisible characters in address and ID
     # boxes are removed first (clean_identifier_values).
     values = clean_identifier_values(task, values)
+    # 3.08: a one-device box must not take a search - it selects many (and a
+    # bare 'query:' selects EVERY device).
+    for f in task.get("fields", []):
+        if f.get("noquery") and str(values.get(f["key"]) or "").strip().lower().startswith("query"):
+            return "", [], ("This box takes ONE device ID, not a search - a "
+                            "search here would act on every device it finds.")
     if task.get("needone"):
         keys, message = task["needone"]
         if not any(str(values.get(k) or "").strip() for k in keys):
@@ -15388,6 +15516,14 @@ def build_command(task, values, tz=None, dry_run=False):
                 value = fallback
             else:
                 problem[0] = "Missing required value: " + key
+        elif conv == "exact":
+            # 3.08: GAM SEARCHES this pattern anywhere in the address, so a
+            # plain ann@x.org also matched joann@x.org. Send ^address$.
+            if not _PLAIN_EMAIL.fullmatch(value):
+                problem[0] = ("Enter the full email address, for example "
+                              "name@example.com")
+            else:
+                value = "^" + re.escape(value) + "$"
         elif conv == "isodate":
             day = _parse_local_date(value)
             if day is None:
@@ -15652,6 +15788,9 @@ def build_command(task, values, tz=None, dry_run=False):
             # build the command instead.
             if field.get("required") and not extra:
                 return "", [], "Missing required value: " + field["key"]
+            # 3.08: text that does not SELECT events still ran, on every event.
+            if field.get("eventsel") and not selects_events(win_split(extra)):
+                return "", [], EVENT_SELECTION_NEEDED
             if extra:
                 for tok in win_split(extra):
                     argv.append(tok)
@@ -15665,6 +15804,13 @@ def build_command(task, values, tz=None, dry_run=False):
     for tok in task.get("tail", ()):
         argv.append(tok)
         display_parts.append(quote_if_needed(tok))
+
+    # 3.08: GAM accepts these two options on delete/trash/... and then ignores
+    # them, so the command would act on every message the search finds.
+    if ignored_match_pattern(argv):
+        return "", [], ("GAM ignores sendermatchpattern / labelmatchpattern here "
+                        "and would act on EVERY message the search finds. Remove "
+                        "it and narrow the search instead (for example from:).")
 
     # A dry run must never contain 'doit' - it would make GAM really do it.
     # The template's {doit} was left out above, so one here came from a
@@ -16083,7 +16229,7 @@ UNDO_NOTES = {
     "BULK: remove a member from Shared Drives from a CSV (DESTRUCTIVE)":
         "Undo: BULK: add a member to Shared Drives from a CSV (same CSV).",
     "Sync Shared Drive members - exact match (DESTRUCTIVE)":
-        _NO_UNDO + " - list the members first (List members of a Shared "
+        _NO_UNDO + " - list the members of the drive you are CHANGING first (List members of a Shared "
         "Drive) if you may need to put them back.",
     # --- Classroom ---
     "Remove teacher from course": "Undo: add them back (Add teacher to course).",

@@ -1,6 +1,46 @@
 ================================================================================
   CHANGELOG - GAMGUI
 ================================================================================
+12-07-2026  v3.08 GAM.CFG SETTINGS UPDATED FOR GAM 7.54.
+                  - The gam.cfg editor knows GAM 7.54.00's new settings
+                    tls_groups and tls_non_google_groups (which TLS key-
+                    exchange / post-quantum groups GAM may use) and
+                    auto_downgrade_http2, with their defaults.
+                  - Corrected facts GAM changed: api_calls_rate_limit now
+                    defaults to 100 (lowest 50), tls_min_version defaults to
+                    TLSv1_3, people_max_results may be 0. Checked against
+                    GAM's own source, not only the wiki.
+                  - Checked against GAM 7.54.00: every GAMGUI command is still
+                    accepted by GAM's parser; nothing else needed a change.
+                  - Tests: tests\test_v308_cfg_vars.py.
+                  IMPORTANT FIX (Shared Drive members):
+                  - FIXED: "Sync Shared Drive members - exact match" had its two
+                    boxes labelled backwards. GAM changes the SECOND drive, but
+                    the FIRST box said "Shared Drive to CHANGE", so members were
+                    added to and removed from the other drive. The boxes now
+                    read "Copy the members FROM - not changed" and then "Shared
+                    Drive to CHANGE". The command itself is unchanged.
+                  SAFETY FIXES (calendar, device and message commands):
+                  - FIXED: "Remove an event from EVERYONE's calendar" and
+                    "Delete a user's own future events" also matched other
+                    addresses containing the typed one (ann@ matched joann@).
+                    GAM searches that field, so GAMGUI now sends the full
+                    address as an exact match and asks for a full address.
+                  - The advanced Delete / Purge / Move / Update event boxes
+                    must start by saying WHICH events; before, other text
+                    alone acted on every event.
+                  - One-device boxes (mobile and Cloud Identity) refuse a
+                    search such as 'query:'.
+                  - Trash / modify / ... message tasks refuse
+                    sendermatchpattern and labelmatchpattern: GAM ignores
+                    them there (GAM issue #2072).
+                  - Typed or edited commands that would act on far more than
+                    they look like are warned about first (GAM issue #2072),
+                    desktop and browser.
+                  - FIXED: "Calendar events - one attendee per row" with two
+                    or more addresses listed only the events that had ALL of
+                    them; it now lists events with ANY of them.
+                  - Tests: tests\test_v308_safety.py.
 11-16-2026  v3.07 RESET PASSWORD / CREATE USER: RANDOM PASSWORD SHOWN ONCE;
                   CHANGE AT NEXT SIGN-IN IS A CHOICE.
                   - Reset password and Create user: leave the password blank

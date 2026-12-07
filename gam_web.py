@@ -995,12 +995,14 @@ def run_question(task, argv):
     # unsuspend user' set to Suspend. "" when there is nothing to ask (a
     # destructive task asks its own question). Same rule as the desktop's
     # GamGui._run; before 2.92 the browser only asked for destructive tasks.
+    # 3.08: a command that would act on far more than it looks like is warned
+    # about even for a destructive task, or one that is only a "change".
+    bug = gc.known_gam_bug(argv, gam_version())
     if task.get("destructive"):
-        return ""
+        return bug
     kind, words = gc.classify_command(argv)
     if kind != "destructive":
-        return ""
-    bug = gc.known_gam_bug(argv, gam_version())
+        return bug + "\n\nThis is the command" if bug else ""
     return "This command " + gc.command_kind_text(kind, words) + (("\n\n" + bug) if bug else "")
 
 
@@ -2416,7 +2418,7 @@ async function runTask(){
   if(window._err==='building'){await build();}
   if(CUR.workflow){if(window._err){alert(window._err);return;}return startWorkflow();}
   if(window._err){alert('Fill in the required fields first.');return;}
-  if(CUR.destructive && !confirm('This is a DESTRUCTIVE action:\\n\\ngam '+document.getElementById('prev').textContent.replace(/^gam /,'')+'\\n\\nAre you sure?'))return;
+  if(CUR.destructive && !confirm('This is a DESTRUCTIVE action:\\n\\ngam '+document.getElementById('prev').textContent.replace(/^gam /,'')+(window._ask?'\\n\\n'+window._ask:'')+'\\n\\nAre you sure?'))return;
   // 2.92: a plain task that BUILDS a destructive command asks too (as the desktop).
   if(!CUR.destructive && window._ask && !confirm(window._ask+':\\n\\ngam '+document.getElementById('prev').textContent.replace(/^gam /,'')+'\\n\\nAre you sure you want to run it?'))return;
   // 3.02: 'Also remove them from everyone's contacts' = Yes -> the command,
@@ -2800,7 +2802,7 @@ function showCustom(){
     // 2.70: read the command first; anything destructive (or a batch file
     // GAMGUI cannot see into) needs "Are you sure" - same as the desktop.
     const k=await api('/api/classify',{command:cmd});
-    if((k.kind==='destructive'||k.kind==='unknown')&&!confirm('This command '+k.text+':\\n\\ngam '+cmd+(k.warning?'\\n\\n'+k.warning:'')+'\\n\\nAre you sure you want to run it?'))return;
+    if((k.kind==='destructive'||k.kind==='unknown'||k.warning)&&!confirm('This command '+k.text+':\\n\\ngam '+cmd+(k.warning?'\\n\\n'+k.warning:'')+'\\n\\nAre you sure you want to run it?'))return;
     const out=document.getElementById('out');out.textContent='[What this command does: '+k.text+']\\nRunning...\\n';
     const r=await api('/api/run',{command:cmd});
     out.textContent='[What this command does: '+k.text+']\\n'+r.output+'\\n[exit code '+r.code+']';offerSetup(r);

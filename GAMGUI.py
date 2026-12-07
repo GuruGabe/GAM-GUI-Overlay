@@ -56,7 +56,7 @@ import tkinter as tk           # The GUI toolkit that ships with Python
 from tkinter import ttk, messagebox, filedialog, scrolledtext, simpledialog
 
 APP_NAME = "GAMGUI"
-APP_VERSION = "3.07"
+APP_VERSION = "3.08"
 
 # GitHub repo that publishes GAMGUI releases, and the API endpoint used by the
 # built-in update check. The check only READS this public endpoint (no token).
@@ -3821,12 +3821,24 @@ class GamGui(tk.Tk):
                         + "\n\nAre you sure you want to run it?"):
                     return
 
+        # 3.08: a command that would act on far more than it looks like asks
+        # too, even when it is only a "change" (e.g. update events with no
+        # selection). Destructive ones show the warning in their own question.
+        bug = known_gam_bug(argv, getattr(self, "_gam_version", ""))
+        destructive_task = bool(self.current_task and self.current_task["destructive"])
+        asked = (typed or kind == "destructive") and kind in ("destructive", "unknown")
+        if bug and not destructive_task and not asked:
+            if not messagebox.askyesno(
+                    APP_NAME + " - ARE YOU SURE?",
+                    command_text + "\n\n" + bug + "\n\nAre you sure you want to run it?"):
+                return
+
         # Extra confirmation for destructive tasks - shows the exact command.
         if self.current_task and self.current_task["destructive"]:
             ok = messagebox.askyesno(
                 APP_NAME + " - CONFIRM DESTRUCTIVE ACTION",
                 "This action deletes data or changes device state:\n\n"
-                + command_text + "\n\nAre you sure?")
+                + command_text + ("\n\n" + bug if bug else "") + "\n\nAre you sure?")
             if not ok:
                 return
 

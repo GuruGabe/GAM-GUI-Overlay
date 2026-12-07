@@ -38,6 +38,10 @@ feature is in [README.md](README.md) and [README.txt](README.txt).
 
 ## Known limitations
 
+- Until GAM fixes issue #2072: an event ID list or a matchusers list that
+  turns out to be empty makes GAM act on everything. GAMGUI warns about
+  these for typed commands but cannot see inside the list file or group.
+
 - The mobile-device Pick... list searches by the START of the user's email
   address (listing every phone and tablet in a large domain can take many
   minutes). Mobile devices whose user has no address are not found there.
@@ -59,3 +63,5 @@ feature is in [README.md](README.md) and [README.txt](README.txt).
   contact saved moments ago can take about 30 seconds to be found by the
   removal's search. GAM has no undo for contacts; Clean's report keeps every
   name and address.
+
+- 12-07-2026: Fixed backwards box labels on the Shared Drive member sync task (GAM changes the second drive).

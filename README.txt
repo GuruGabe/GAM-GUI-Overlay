@@ -1338,6 +1338,14 @@
        id:<ID>, which every GAM version accepts; real IDs are 15 lower-case
        letters /
        digits starting with 2 digits. Verified with real profiles.
+     - SAFETY (3.08, 12-07-2026): matchfield organizeremail is a SEARCH in
+       GAM, so GAMGUI sends ^address$ (template conversion {key!exact}) and
+       requires a full address. Fields marked "eventsel" must start with an
+       event selection; fields marked "noquery" take one device ID. Message
+       change commands refuse sender/label match patterns.
+       broad_target_warning() warns about GAM issue #2072 (empty event ID
+       list or empty matchusers list = everything; 'query:' = every device).
+       Set GAM_2072_FIXED in gam_catalog.py once GAM releases a fix.
      - Calendar events + doit (GAM issue #1997, opened 10-06-2026): GAM's
        'delete|purge events' delete NOTHING without doit (documented), but
        7.48.20's purge without doit still destroys the events (moved to a
