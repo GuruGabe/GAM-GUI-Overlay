@@ -38,7 +38,11 @@ feature is in [README.md](README.md) and [README.txt](README.txt).
 
 ## Known limitations
 
-- Until GAM fixes issue #2072: an event ID list or a matchusers list that
+- GAM older than 7.55.00 (issue #2075): where key uploads are blocked by
+  organization policy, GAM's key commands empty the key in oauth2service.json.
+  GAMGUI warns before them but cannot tell whether you have that policy.
+
+- GAM older than 7.55.00 (issue #2072): an event ID list or a matchusers list that
   turns out to be empty makes GAM act on everything. GAMGUI warns about
   these for typed commands but cannot see inside the list file or group.
 

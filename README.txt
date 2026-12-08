@@ -118,6 +118,11 @@
      - Domains:     get a verification token; verify a domain.
      - OAuth Setup: show GAM's service-account keys; rotate the key (you
                     choose whether old keys are kept, replaced, or deleted).
+                    COPY oauth2service.json FIRST (3.09): with GAM older than
+                    7.55.00, if your organization blocks service account key
+                    uploads, GAM empties the key in that file, and the replace
+                    choices still delete the old keys (GAM issue #2075).
+                    GAMGUI warns before these commands on those versions.
 
    COLLABORATION AND RESELLER TASKS ADDED IN 2.42 (by category):
      - Google Chat: list every space in the organization (admin, 'asadmin'),

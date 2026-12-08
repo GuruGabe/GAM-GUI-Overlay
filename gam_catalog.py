@@ -2594,7 +2594,10 @@ TASKS = {
     "working), replace only this PC's key, or delete every other key (anyone "
     "else using a copy of the old file is locked out). If your "
     "oauth2service.json lives on a shared folder, everyone using that folder "
-    "gets the new key automatically.",
+    "gets the new key automatically. COPY oauth2service.json SOMEWHERE SAFE "
+    "FIRST: with GAM older than 7.55, if your organization blocks key uploads, "
+    "GAM empties the key in that file, and the two replace choices still "
+    "delete the old keys (GAM issue #2075).",
     "rotate sakey {retain} localkeysize {keysize}",
     [F("Old keys", "retain", valuemap={
        "Keep all existing keys": "retain_existing",
@@ -14928,7 +14931,7 @@ EVENT_SELECTION_NEEDED = (
 MESSAGE_CHANGE_VERBS = {"delete", "trash", "modify", "archive", "spam", "untrash",
                         "export", "forward"}
 # Set to the GAM version that fixes GAM issue #2072; None = not fixed yet.
-GAM_2072_FIXED = None
+GAM_2072_FIXED = (7, 55, 0)
 
 
 def _gam_words(argv):
@@ -14964,11 +14967,11 @@ def ignored_match_pattern(argv):
 
 
 def broad_target_warning(argv, gam_version=""):
-    # A warning for a command that would act on far more than it looks like
-    # (GAM issue #2072), or "".
+    # A warning for a command that would act on far more than it looks like,
+    # or "". Naming no events means EVERY event in all GAM versions; the other
+    # cases are GAM bugs (issue #2072) that a fixed GAM no longer has.
     have = version_tuple(gam_version)
-    if GAM_2072_FIXED and have and have >= GAM_2072_FIXED:
-        return ""
+    fixed = bool(GAM_2072_FIXED and have and have >= GAM_2072_FIXED)
     words = _gam_words(argv)
     for i, word in enumerate(words):
         following = words[i + 1] if i + 1 < len(words) else ""
@@ -14981,11 +14984,13 @@ def broad_target_warning(argv, gam_version=""):
             if not EVENT_SELECT_WORDS & set(rest):
                 return ("WARNING: this command does not say WHICH events, so GAM "
                         "acts on EVERY event on the calendar.")
-            for j, item in enumerate(rest[:-1]):
+            for j, item in enumerate([] if fixed else rest[:-1]):
                 if item in ("event", "events") and rest[j + 1] in LIST_SOURCE_WORDS:
                     return ("WARNING - GAM bug (#2072): if that list of event IDs "
                             "is empty, GAM acts on EVERY event on the calendar. "
                             "Check the file has rows first.")
+    if fixed:
+        return ""
     if {"matchusers", "ifusers"} & set(words) and {"mobile", "mobiles"} & set(words):
         return ("WARNING - GAM bug (#2072): if the matchusers list is empty (for "
                 "example a group with no members), GAM acts on EVERY device the "
@@ -15074,6 +15079,38 @@ def _mark_destructive_by_words():
 AUTO_MARKED_DESTRUCTIVE = _mark_destructive_by_words()
 
 
+# Set to the GAM version that fixes GAM issue #2075; None = not fixed yet.
+GAM_2075_FIXED = (7, 55, 0)
+
+
+def key_upload_warning(argv, gam_version=""):
+    # 3.09: a warning for a command that makes a new service account key, or "".
+    # GAM issue #2075: when the organization blocks key UPLOADS, GAM writes an
+    # empty key over oauth2service.json, and the "replace" forms still delete
+    # the old key(s) at Google.
+    have = version_tuple(gam_version)
+    if GAM_2075_FIXED and have and have >= GAM_2075_FIXED:
+        return ""
+    words = _gam_words(argv)
+    for i in range(len(words) - 1):
+        verb = words[i]
+        if verb not in ("create", "add", "update", "replace", "rotate", "upload") \
+                or words[i + 1] not in ("sakey", "sakeys"):
+            continue
+        # 'update sakey' = replace_current, 'replace sakey' = retain_none.
+        deletes = verb in ("update", "replace") or (
+            verb == "rotate" and bool({"replacecurrent", "retainnone"} & set(words[i + 2:])))
+        text = ("WARNING - GAM bug (#2075): if your organization blocks service "
+                "account key uploads, GAM writes an EMPTY key over "
+                "oauth2service.json")
+        if deletes:
+            return (text + " and STILL deletes the old key(s) at Google. A saved "
+                    "copy of the file cannot bring a deleted key back, so keep the "
+                    "existing keys (retain_existing) and copy the file first.")
+        return text + ". Copy that file somewhere safe first."
+    return ""
+
+
 def known_gam_bug(argv, gam_version=""):
     # A warning for a typed command that hits a KNOWN GAM bug in the GAM
     # that will run it, or "". gam_version: the installed GAM's version
@@ -15084,7 +15121,7 @@ def known_gam_bug(argv, gam_version=""):
     # GAM printed "Not Deleted: Use the doit argument".
     have = version_tuple(gam_version)
     if have and have >= (7, 48, 21):
-        return broad_target_warning(argv, gam_version)
+        return key_upload_warning(argv, gam_version) or broad_target_warning(argv, gam_version)
     words = [str(a).lower().replace("_", "") for a in argv]
     for i in range(len(words) - 1):
         if words[i] == "purge" and words[i + 1] in ("events", "event") \
@@ -15093,7 +15130,7 @@ def known_gam_bug(argv, gam_version=""):
                     "'purge events' without doit STILL permanently deletes "
                     "the matched events, even though GAM says 'Not Deleted'. "
                     "It is not a preview. Update GAM to 7.48.21 or newer.")
-    return broad_target_warning(argv, gam_version)
+    return key_upload_warning(argv, gam_version) or broad_target_warning(argv, gam_version)
 
 
 def command_kind_text(kind, words):
@@ -15139,7 +15176,7 @@ GAM_ERROR_HELP = [
     (r"Service Account OAuth2 File:[\s\S]*(Does not exist|invalid format)",
      "GAM's service account key file (oauth2service.json in the GAM "
      "settings folder) is missing or damaged. GAM's fix is 'gam upload "
-     "sakey'; if that is refused, see the GAM wiki page Authorization, "
+     "sakey' (copy the file first); if that is refused, see the GAM wiki page Authorization, "
      "'Authorize service account key uploads'."),
     (r"Writer access required to both calendars",
      "The user GAM acts as must be able to make changes on BOTH calendars. "

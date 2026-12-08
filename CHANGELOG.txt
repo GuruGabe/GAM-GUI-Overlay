@@ -1,6 +1,19 @@
 ================================================================================
   CHANGELOG - GAMGUI
 ================================================================================
+12-07-2026  v3.09 WARNING BEFORE SERVICE ACCOUNT KEY COMMANDS.
+                  - Rotate / create / update / replace / upload sakey now warn
+                    and ask first (GAM issue #2075): if the organization blocks
+                    service account key uploads, GAM writes an empty key over
+                    oauth2service.json, and the replace forms still delete the
+                    old keys at Google.
+                  - The Rotate task and the "key file is missing or damaged"
+                    hint say to copy oauth2service.json first.
+                  - GAM 7.55.00 (12-07-2026) fixes that problem and the ones in
+                    issue #2072, so both warnings now show only with an older
+                    GAM, or when the version cannot be read. A command that
+                    names no events is still questioned with every version.
+                  - Tests: tests\test_v309_sakey.py.
 12-07-2026  v3.08 GAM.CFG SETTINGS UPDATED FOR GAM 7.54.
                   - The gam.cfg editor knows GAM 7.54.00's new settings
                     tls_groups and tls_non_google_groups (which TLS key-
