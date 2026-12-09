@@ -1,6 +1,27 @@
 ================================================================================
   CHANGELOG - GAMGUI
 ================================================================================
+12-09-2026  v3.10 GAM 7.56: CURLY QUOTES AND THE YUBIKEY PIN PROMPT.
+                  - Checked against GAM 7.56.00: every GAMGUI command is still
+                    accepted by GAM's parser, and no command or option GAMGUI
+                    uses changed. GAM 7.56 is mostly fixes (wrong items in
+                    sync license / group sync / user sync groups, a blank
+                    query selecting everyone, label IDs across users, transfer
+                    drive, transfer and claim ownership), so GAMGUI's own
+                    commands need no change.
+                  - Curly (smart) double quotes pasted from Word, Outlook or a
+                    chat now group words like straight quotes in the advanced
+                    box, Run ANY GAM command and an edited preview (desktop
+                    and browser): a pasted  query "Fire Drill"  typed with
+                    curly quotes is sent with straight ones. GAM 7.56 refuses
+                    an argument wrapped in
+                    curly quotes; before 7.56 it searched for the quote
+                    characters as text and found nothing.
+                  - New hints after a failed command: GAM's curly-quotes
+                    refusal (text boxes and CSV / batch files keep what you
+                    typed), and GAM 7.56's YubiKey PIN prompt, which needs a
+                    terminal (GAMGUI runs GAM without one).
+                  - Tests: tests\test_v310_gam756.py.
 12-07-2026  v3.09 WARNING BEFORE SERVICE ACCOUNT KEY COMMANDS.
                   - Rotate / create / update / replace / upload sakey now warn
                     and ask first (GAM issue #2075): if the organization blocks

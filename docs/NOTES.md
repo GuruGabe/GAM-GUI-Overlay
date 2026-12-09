@@ -38,6 +38,15 @@ feature is in [README.md](README.md) and [README.txt](README.txt).
 
 ## Known limitations
 
+- GAM 7.56.00 and newer refuse an argument wrapped in curly (smart) quotes.
+  GAMGUI fixes curly double quotes in address boxes, the advanced box and Run
+  ANY GAM command; text boxes (subject, message, name) keep exactly what you
+  typed, so a value there that is only a phrase in curly quotes is refused by
+  GAM - retype the quotes straight.
+
+- A YubiKey key with yubikey_pin "prompt" (GAM 7.56.00) needs a terminal for
+  GAM to ask the PIN. GAMGUI cannot ask it for GAM; see Troubleshooting.
+
 - GAM older than 7.55.00 (issue #2075): where key uploads are blocked by
   organization policy, GAM's key commands empty the key in oauth2service.json.
   GAMGUI warns before them but cannot tell whether you have that policy.

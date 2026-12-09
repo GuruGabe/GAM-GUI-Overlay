@@ -1391,6 +1391,8 @@ Notes:
 | A scheduled report script doesn't start from Task Scheduler | Keep the script in a folder whose path has no `& ( ) % ^ !` (e.g. `C:\GAM7\Scripts`); GAMGUI warns when you save to such a folder. Make sure the task's "Run as" account can read your GAM config folder. |
 | `gam` works in Terminal but not in GAMGUI (Mac), or GAMGUI uses the wrong tenant | **Locate gam.cfg...** (top right) - see [Pointing GAMGUI at your gam.cfg](#pointing-gamgui-at-your-gamcfg). |
 | "Windows protected your PC" on launch | The app isn't code-signed. Click **More info -> Run anyway**. |
+| `is quoted with curly (smart) quotes` (GAM 7.56 and newer) | A value was pasted with curly quotes from Word, Outlook or a chat. Retype them as straight quotes in that box, or in the CSV or batch file. GAMGUI fixes curly double quotes in address boxes, the advanced box and **Run ANY GAM command** by itself. |
+| `yubikey_pin is "prompt" but there is no terminal` (GAM 7.56 and newer) | GAM's service account key is on a YubiKey that asks for its PIN, and GAMGUI runs GAM without a terminal. Run the command in a terminal, or in a Command Prompt run `set GAM_YUBIKEY_PIN=<your PIN>` (macOS / Linux: `export`) and start GAMGUI from that same window - the PIN lasts until the window closes. Never save the PIN as a permanent environment variable. |
 | Commands return authorization errors | GAM isn't fully set up. Run **Diagnostics -> OAuth info** and re-authorize GAM. |
 | App won't start after unzipping | Keep `GAMGUI.exe` and its `_internal` folder together in one folder. |
 | A domain-wide search shows `exit code 50` or `60` | Normal on big domains - some mailboxes are always skipped; the results are still valid. |

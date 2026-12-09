@@ -15154,6 +15154,24 @@ def command_kind_text(kind, words):
 # (gamlib/glmsgs.py) and Google's error reasons. First match wins; the
 # more specific patterns come first.
 GAM_ERROR_HELP = [
+    # 3.10: GAM 7.56.00 refuses an argument wrapped in curly (smart) quotes
+    # (Msg.CURLY_QUOTES) - before 7.56 they went in as part of the value.
+    (r"quoted with curly \(smart\) quotes",
+     "A value is wrapped in curly (smart) quotes - usually pasted from Word, "
+     "Outlook or a chat - and GAM 7.56 and newer refuse that. Retype those "
+     "quotes as straight quotes (\" or ') where they were typed or pasted: in "
+     "the box, or in the CSV or batch file. GAMGUI already fixes curly double "
+     "quotes in address boxes, the advanced box and Run ANY GAM command."),
+    # 3.10: GAM 7.56.00 - yubikey_pin "prompt" in oauth2service.json asks for
+    # the PIN, but only in a terminal (Msg.YUBIKEY_PIN_NOT_AVAILABLE).
+    (r"yubikey_pin is \"prompt\" but there is no terminal",
+     "GAM's service account key is on a YubiKey set to ask for its PIN "
+     "(yubikey_pin \"prompt\" in oauth2service.json), and GAMGUI runs GAM "
+     "without a terminal, so GAM cannot ask. Run the command in a terminal "
+     "window instead, or set GAM_YUBIKEY_PIN for one session only: in a "
+     "Command Prompt run  set GAM_YUBIKEY_PIN=<your PIN>  (macOS / Linux: "
+     "export) and start GAMGUI from that same window. Do not save the PIN as "
+     "a permanent environment variable."),
     # 2.71: GAM prints BOTH of these when Google refuses a service (seen in
     # GAM issue #1991 for 'print cigroups' - the admin had run oauth create
     # several times without it helping), so the plain "sign in again" hint
@@ -15926,18 +15944,46 @@ def incident_query(sender, subject):
     return " ".join(parts)
 
 
+# 3.10: curly (smart) DOUBLE quotes, as Word / Outlook / chat programs type
+# them. GAM 7.56.00 refuses an argument wrapped in them (before 7.56 they were
+# sent as part of the value, so a pasted  query \u201cFire Drill\u201d  searched
+# for the wrong text). When one OPENS an argument, win_split groups the words
+# up to the next curly double quote the way straight quotes group them, and
+# drops both curly quotes - what the person meant. Curly quotes inside a word,
+# inside straight quotes, or with no closing one are left as they are (GAM
+# then says what is wrong). Curly SINGLE quotes are left alone: straight
+# single quotes do not group words here either.
+CURLY_DOUBLE_QUOTES = "\u201c\u201d\u201e"
+
+
+def _curly_close(command_line, start):
+    # Index of the next curly double quote at or after start, or -1.
+    found = [command_line.find(q, start) for q in "\u201c\u201d"]
+    found = [i for i in found if i != -1]
+    return min(found) if found else -1
+
+
 def win_split(command_line):
     # Splits a hand-edited command string into an argument list using
     # Windows-style rules: whitespace separates arguments, double quotes
     # group words, \" is a literal quote. Backslashes are otherwise left
     # alone so file paths like C:\Temp\x.png survive intact (which is why
-    # shlex in POSIX mode cannot be used here).
+    # shlex in POSIX mode cannot be used here). 3.10: curly double quotes
+    # that open an argument group words too (see CURLY_DOUBLE_QUOTES).
     args = []
     current = ""
     in_quotes = False
     index = 0
     while index < len(command_line):
         char = command_line[index]
+        if char in CURLY_DOUBLE_QUOTES and not in_quotes and not current:
+            end = _curly_close(command_line, index + 1)
+            if end != -1:
+                current = command_line[index + 1:end]
+                index = end + 1
+                if not current:
+                    args.append("")               # an empty pair = empty value
+                continue
         if char == "\\" and index + 1 < len(command_line) \
                 and command_line[index + 1] == '"':
             current += '"'                        # \" -> literal quote

@@ -707,6 +707,14 @@
        U+2060, U+FEFF anywhere and strip quotes (straight or curly) and
        non-breaking spaces wrapped around each comma-separated item.
        Test: tests/test_v293_lookalike.py.
+     - 3.10 CURLY QUOTES IN TYPED TEXT (GAM 7.56.00 refuses an argument wrapped
+       in curly quotes): gam_catalog.win_split groups words that start with a
+       curly double quote (CURLY_DOUBLE_QUOTES) up to the next curly double
+       quote, like straight quotes, and drops both. Only when it OPENS an
+       argument outside straight quotes and a closing one exists; curly single
+       quotes are untouched. GAM_ERROR_HELP has hints for GAM's curly-quotes
+       refusal and for the YubiKey "prompt" PIN with no terminal.
+       Test: tests/test_v310_gam756.py.
      - 2.93 CALENDAR CSV COLUMN: idcol default 'calendarId' in the 3 Calendar
        bulk tasks (real 'gam user X print calendars' header checked 10-20:
        primaryEmail, calendarId, ... - no 'id'). Shared Drive bulk tasks keep
@@ -1900,6 +1908,19 @@
                               background thread); long commands just take long.
                               Use Stop to kill a runaway command.
    "(Missing required value)" in the preview - fill in the starred fields.
+   "quoted with curly (smart) quotes" (GAM 7.56 and newer)
+                            - A value was pasted with curly quotes. Retype them
+                              as straight quotes in that box (or in the CSV /
+                              batch file). GAMGUI fixes curly double quotes in
+                              address boxes, the advanced box and Run ANY GAM
+                              command by itself.
+   "yubikey_pin is "prompt" but there is no terminal" (GAM 7.56 and newer)
+                            - GAM's key is on a YubiKey that asks for its PIN,
+                              and GAMGUI runs GAM without a terminal. Run the
+                              command in a terminal, or in a Command Prompt run
+                              set GAM_YUBIKEY_PIN=<your PIN>  and start GAMGUI
+                              from that window (the PIN lasts until it closes).
+                              Never save the PIN as a permanent variable.
    Bulk task did nothing    - Check the scope picker: it needs a value (an OU
                               path, a group, a query, or a file:column) unless
                               you chose "ALL".
