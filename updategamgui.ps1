@@ -77,8 +77,13 @@
     Script:   updategamgui.ps1
     Author:   Gabe - FSISD IT Department (built with Claude)
     Created:  09-10-2026
-    Modified: 11-16-2026
-    Version:  2.3
+    Modified: 12-10-2026
+    Version:  2.4
+              (2.4: SECURITY - an administrator run starts only the
+              registered Setup.exe copy, never a portable copy in a
+              folder other users can change; the update log moves to
+              %LOCALAPPDATA%\GAMGUI\Logs except for -InstallType zip;
+              no published SHA-256 = nothing installed.)
               (2.3: works in PowerShell's Constrained Language Mode - PCs with
               AppLocker / WDAC script rules. It stopped on its first line
               there before; the update log now names the language mode.)
@@ -151,7 +156,24 @@ $ExePath      = Join-Path $InstallRoot "GAMGUI.exe"
 # The update log always lives with the portable copy's Logs folder (or is
 # created there) so there is one predictable place to look, regardless of which
 # install type triggered the run.
-$LogDir       = Join-Path $InstallRoot "Logs"
+# SECURITY (12-10-2026): only a portable-only run (-InstallType zip) logs into
+# the portable copy's own Logs folder. Every other run - above all the
+# administrator run that updates the Program Files copy - logs into the
+# per-user folder the installed app uses (%LOCALAPPDATA%\GAMGUI\Logs). An
+# administrator process must never write into -InstallRoot: its default is a
+# folder every signed-in user can change, so a user could swap the Logs folder
+# for a link that points somewhere else.
+if ($InstallType -eq "zip") {
+    $LogDir   = Join-Path $InstallRoot "Logs"
+} else {
+    # LOCALAPPDATA is always set for a signed-in user; the fallback covers a
+    # run under an account whose environment lacks it.
+    $LocalData = $env:LOCALAPPDATA
+    if ([string]::IsNullOrWhiteSpace($LocalData)) {
+        $LocalData = Join-Path $env:USERPROFILE "AppData\Local"
+    }
+    $LogDir   = Join-Path $LocalData "GAMGUI\Logs"
+}
 $LogFile      = Join-Path $LogDir     "GAMGUI-Update.log"
 
 $ApiUrl       = "https://api.github.com/repos/$Repo/releases/latest"
@@ -242,6 +264,28 @@ function Test-IsAdmin {
     # administrator (elevated), "System" (S-1-16-16384) for SYSTEM.
     $groups = & (Join-Path $env:SystemRoot "System32\whoami.exe") /groups 2>$null
     return [bool]($groups -match "S-1-16-12288|S-1-16-16384")
+}
+
+function Get-LaunchPath {
+    # SECURITY (12-10-2026): picks the copy to start after an update, or $null.
+    #   - The registered Setup.exe copy (its folder comes from HKLM, written by
+    #     the installer; normally only administrators can change it) is always
+    #     allowed.
+    #   - A portable copy (-InstallRoot) is started ONLY when this script is NOT
+    #     running as administrator and the run was not an -InstallType exe run.
+    #     Any signed-in user may be able to create or replace a portable copy's
+    #     GAMGUI.exe (folders made at the top of C: let them); started from an administrator
+    #     process it would run with administrator rights.
+    param($ExeInfo)
+    $installed = $null
+    if ($ExeInfo -and $ExeInfo.Present -and $ExeInfo.InstallLocation) {
+        $candidate = Join-Path $ExeInfo.InstallLocation "GAMGUI.exe"
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) { $installed = $candidate }
+    }
+    if ($InstallType -eq "exe") { return $installed }
+    if (Test-IsAdmin) { return $installed }
+    if (Test-Path -LiteralPath $ExePath -PathType Leaf) { return $ExePath }
+    return $installed
 }
 
 function Get-ExeInstall {
@@ -339,12 +383,13 @@ function Save-Download {
 
 function Confirm-Hash {
     # Verifies $FilePath against $Expected (uppercase SHA-256). Throws on a
-    # mismatch. When $Expected is $null, warns and returns (matches the original
-    # script's behavior of continuing when no hash is published).
+    # mismatch. SECURITY (12-10-2026): when the release notes publish NO hash
+    # for the file, nothing is installed either - every release publishes one
+    # right after its build, and the Setup.exe runs as administrator.
     param([string]$FilePath, [string]$Expected, [string]$Label)
     if (-not $Expected) {
-        Say "No SHA-256 published for $Label; skipping hash check." "Yellow"
-        return
+        throw ("The release notes do not list a SHA-256 for $Label yet (it is " +
+               "added right after each build), so it was not installed. Try again later.")
     }
     $actual = (Get-FileHash -LiteralPath $FilePath -Algorithm SHA256).Hash.ToUpper()
     if ($actual -ne $Expected) {
@@ -478,8 +523,7 @@ function Update-Exe {
     Save-Download -Url $asset.browser_download_url -Destination $setupPath
 
     # Verify the installer's published SHA-256. Running an installer elevated is
-    # sensitive, so we verify when a hash is published; if none is (older
-    # releases), Confirm-Hash warns and continues, consistent with the zip path.
+    # sensitive: with no published hash, Confirm-Hash stops the update.
     Confirm-Hash -FilePath $setupPath -Expected (Get-PublishedHash $Release.body $asset.name) -Label $asset.name
 
     # Run the installer silently. Because the AppId is stable, this upgrades the
@@ -590,18 +634,15 @@ try {
     }
 
     # -- Step 4: optionally launch ---------------------------------------------
-    # Prefer the portable exe; otherwise the exe install's location.
+    # Get-LaunchPath decides which copy is safe to start (never a portable copy
+    # from an administrator run - see the function).
     if ($Launch) {
-        $launchExe = $null
-        if (Test-Path -LiteralPath $ExePath) {
-            $launchExe = $ExePath
-        } elseif ($exeInfo.Present -and $exeInfo.InstallLocation) {
-            $candidate = Join-Path $exeInfo.InstallLocation "GAMGUI.exe"
-            if (Test-Path -LiteralPath $candidate) { $launchExe = $candidate }
-        }
+        $launchExe = Get-LaunchPath -ExeInfo $exeInfo
         if ($launchExe) {
             Say "Launching GAMGUI..."
             Start-Process -FilePath $launchExe
+        } else {
+            Say "Open GAMGUI again yourself (an administrator update never starts a portable copy)." "Yellow"
         }
     }
 
@@ -615,10 +656,15 @@ catch {
     Write-Log ("ERROR: " + $err)
     # 2.2: a hidden (-Quiet) update started by GAMGUI must not leave it closed -
     # reopen the copy that is there (GAMGUI then says the update did not finish).
-    if ($Launch -and (Test-Path -LiteralPath $ExePath)) {
+    # The same safe choice as step 4: never a portable copy from an
+    # administrator run.
+    if ($Launch) {
         try {
-            Write-Log "Reopening GAMGUI after the failed update."
-            Start-Process -FilePath $ExePath
+            $reopen = Get-LaunchPath -ExeInfo (Get-ExeInstall)
+            if ($reopen) {
+                Write-Log "Reopening GAMGUI after the failed update."
+                Start-Process -FilePath $reopen
+            }
         } catch {
             Write-Log ("Could not reopen GAMGUI: " + $_.Exception.Message)
         }

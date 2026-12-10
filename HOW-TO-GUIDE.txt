@@ -59,7 +59,7 @@
   PART 2 - STARTING THE PROGRAM
 --------------------------------------------------------------------------------
 
-  1. Find GAMGUI. It is usually at:  C:\GAM7\GAMGUI.exe
+  1. Find GAMGUI. Look for GAMGUI in the Start menu or on your desktop
      (Your IT person may have put a shortcut on your desktop or Start menu.)
 
   2. Double-click it. A window opens. The title bar shows the version,

@@ -1895,9 +1895,25 @@ def gam_update_start(data):
             io.out("\nGAM was NOT updated: " + str(exc) + "\n")
         finally:
             io.job["proc"] = None
+            _gam_moved(io.out)                   # 3.11: GAM may have moved
             _GAM_VERSION.clear()                 # read the version again
             io.out("GAM on this server now: " + (gam_version() or "?") + "\n")
     return {"job": _start_job(body)}
+
+
+def _gam_moved(out):
+    # 3.11: GAM's Windows installer may MOVE GAM when it updates it (GAM issue
+    # #2091: C:\GAM7 -> C:\Program Files\GAM7). If this server's gam is gone,
+    # find it again (the desktop does the same - GamGui._gam_moved_check).
+    global GAM
+    if GAM and os.path.isfile(GAM):
+        return
+    found = _resolve_gam()
+    if found:
+        GAM = found
+        out("GAM is now at %s - using it from now on.\n" % found)
+    else:
+        out("GAM is no longer at %s - restart this page with the new path.\n" % GAM)
 
 
 # --- Set up GAM (2.97) ----------------------------------------------------------
@@ -1966,7 +1982,9 @@ def setup_commands(data):
             return {"error": label + " email does not look like an email address."}
     if user and admin and user.lower() == admin.lower():
         return {"error": "Use a REGULAR user (not the admin) to check the service account."}
-    gam = GAM or (gam_setup.windows_gam_path() if os.name == "nt" else gam_setup.unix_gam_path())
+    # 3.11: on Windows, where GAM's installer really put gam (GAM #2091).
+    gam = GAM or ((gam_setup.find_windows_gam() or gam_setup.windows_gam_path())
+                  if os.name == "nt" else gam_setup.unix_gam_path())
     prefix = []
     if os.environ.get("GAMCFGDIR"):
         folder = _cfg_dir()[0]

@@ -56,7 +56,7 @@ import tkinter as tk           # The GUI toolkit that ships with Python
 from tkinter import ttk, messagebox, filedialog, scrolledtext, simpledialog
 
 APP_NAME = "GAMGUI"
-APP_VERSION = "3.10"
+APP_VERSION = "3.11"
 
 # GitHub repo that publishes GAMGUI releases, and the API endpoint used by the
 # built-in update check. The check only READS this public endpoint (no token).
@@ -138,12 +138,14 @@ def common_gam_locations():
     # Where GAM7's own installers put gam by default. Needed because a Mac
     # app opened from Finder or the Dock does NOT get the Terminal's PATH (or
     # its aliases), so 'gam' can work in Terminal yet be invisible here.
-    #   Windows: the GAM7 installer's default folder is C:\GAM7.
+    #   Windows: the folder in GAM's uninstall entry, then C:\Program
+    #   Files\GAM7 (the installer's new default, GAM issue #2091), then
+    #   C:\GAM7 (the default up to GAM 7.56) - gam_setup.windows_gam_candidates.
     #   macOS / Linux: the gam-install script's default is ~/bin/gam7 (older
     #   GAM versions used ~/bin/gam); /usr/local/bin and /opt/homebrew/bin
     #   are where people commonly symlink it.
     if os.name == "nt":
-        return [r"C:\GAM7\gam.exe"]
+        return gam_setup.windows_gam_candidates()
     home = os.path.expanduser("~")
     return [os.path.join(home, "bin", "gam7", "gam"),
             os.path.join(home, "bin", "gam", "gam"),
@@ -2447,8 +2449,11 @@ class GamGui(tk.Tk):
         return messagebox.askyesno(
             APP_NAME, "The script's path contains " + " ".join(bad) + ".\n\n"
             "Windows Task Scheduler can fail to start a script saved there "
-            "(double-clicking it still works). A plain folder such as "
-            "C:\\GAM7\\Scripts avoids the problem.\n\nSave it here anyway?",
+            "(double-clicking it still works). A plain folder in your own "
+            "profile, such as C:\\Users\\<you>\\GAM-Scripts, avoids the "
+            "problem - and unlike a folder made at the top of C: (such as "
+            "C:\\GAM7), other users cannot change a script there.\n\n"
+            "Save it here anyway?",
             default="no", parent=parent or self)
 
     # ---- Report builder -------------------------------------------------------
@@ -6444,8 +6449,12 @@ class GamGui(tk.Tk):
         self._save_setting("silent_update_failed", pending)
         self._log("Automatic update to " + pending + " did not finish (still "
                   + APP_VERSION + ").")
-        where = (os.path.join(app_dir(), "Logs", "GAMGUI-Update.log")
-                 if sys.platform == "win32" else os.path.join(LOG_DIR, "gamgui-update.log"))
+        # 12-10-2026: the updater logs next to this copy's own logs (LOG_DIR):
+        # the portable folder for a portable copy, %LOCALAPPDATA% for the
+        # installed one (an administrator update no longer writes into a
+        # folder other users can change).
+        where = os.path.join(LOG_DIR, "GAMGUI-Update.log"
+                             if sys.platform == "win32" else "gamgui-update.log")
         self.after(800, lambda: messagebox.showwarning(
             APP_NAME + " - Automatic update",
             "The automatic update to " + pending + " did not finish, so this is still "
@@ -6632,8 +6641,27 @@ class GamGui(tk.Tk):
             finally:
                 self._gam_update_running = False
                 put(None)                                   # re-enable Run
+                put(self._gam_moved_check)                  # 3.11: GAM may have moved
                 put(self._refresh_gam_account)              # shows the new version
         threading.Thread(target=worker, daemon=True).start()
+
+    def _gam_moved_check(self):
+        # 3.11: GAM's Windows installer may MOVE GAM when it updates it (GAM
+        # issue #2091: C:\GAM7 -> C:\Program Files\GAM7). If the gam GAMGUI
+        # uses is gone, find it again (find_gam) and save the new place.
+        if self.gam_path and os.path.isfile(self.gam_path):
+            return
+        found = find_gam("")
+        if not found:
+            self.output_queue.put("GAM is no longer at %s - use Locate gam... to "
+                                  "point GAMGUI at it.\n" % self.gam_path)
+            return
+        self.output_queue.put("GAM is now at %s - GAMGUI uses it from now on.\n" % found)
+        self._log("gam path set to %s (GAM moved by its installer)" % found)
+        self.gam_path = found
+        self._save_setting("gam_path", found)
+        self._update_path_label()
+        self.domain_combo.config(values=self._domain_choices())
 
     def _locate_gam(self):
         # Pick the gam program itself. On macOS/Linux the file is just "gam"
@@ -6641,7 +6669,9 @@ class GamGui(tk.Tk):
         # systems show all files. On a Mac, GAM7's default is ~/bin/gam7/gam.
         if os.name == "nt":
             types = [("gam executable", "gam.exe"), ("All files", "*.*")]
-            start = r"C:\GAM7" if os.path.isdir(r"C:\GAM7") else None
+            # 3.11: GAM's folder - Program Files\GAM7 or C:\GAM7 (GAM #2091).
+            folders = [os.path.dirname(p) for p in gam_setup.windows_gam_candidates()]
+            start = next((f for f in folders if os.path.isdir(f)), None)
         else:
             types = [("All files", "*")]
             start = os.path.join(os.path.expanduser("~"), "bin", "gam7")

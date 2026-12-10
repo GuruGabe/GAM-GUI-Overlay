@@ -276,9 +276,12 @@
    PORTABLE (recommended for a folder or network share):
      a. Download GAMGUI-<version>-Windows.zip and unzip it.
      b. Keep the whole GAMGUI\ folder together (GAMGUI.exe needs the _internal\
-        folder next to it). A good home is C:\GAM7\GAMGUI\.
+        folder next to it). Keep it in a folder only you can change,
+        such as C:\Users\<you>\GAMGUI\ - not a folder made at the top of
+        C: (like C:\GAM7), which every signed-in user can change.
      c. Launch GAMGUI.exe. gam.exe is found automatically when GAM is installed
-        normally (C:\GAM7). If not, click "Locate gam.exe..." (top right); the
+        normally (C:\Program Files\GAM7 with newer GAM
+        installers - GAM issue #2091 - or C:\GAM7). If not, click "Locate gam.exe..." (top right); the
         choice is saved in gamgui.ini.
 
    INSTALLER:
@@ -715,6 +718,13 @@
        quotes are untouched. GAM_ERROR_HELP has hints for GAM's curly-quotes
        refusal and for the YubiKey "prompt" PIN with no terminal.
        Test: tests/test_v310_gam756.py.
+     - 3.11 GAM IN PROGRAM FILES (GAM issue #2091): gam_setup.windows_gam_candidates
+       = GAM's uninstall-entry InstallLocation, program_files_gam_dir()
+       ({autopf}\GAM7), then {sd}\GAM7; find_windows_gam = the first that exists.
+       common_gam_locations, Locate gam..., perform_install and the browser's
+       setup commands use them; GamGui._gam_moved_check / gam_web._gam_moved
+       find gam again after Update GAM when the old path is gone.
+       Test: tests/test_v311_gam_folder.py.
      - 2.93 CALENDAR CSV COLUMN: idcol default 'calendarId' in the 3 Calendar
        bulk tasks (real 'gam user X print calendars' header checked 10-20:
        primaryEmail, calendarId, ... - no 'id'). Shared Drive bulk tasks keep
@@ -1908,6 +1918,13 @@
                               background thread); long commands just take long.
                               Use Stop to kill a runaway command.
    "(Missing required value)" in the preview - fill in the starred fields.
+   After updating GAM the top bar shows another gam folder
+                            - GAM's installer is moving GAM from C:\GAM7 to
+                              C:\Program Files\GAM7 (GAM issue #2091). GAMGUI
+                              finds and saves the new place itself. Updating
+                              GAM there needs administrator approval; your own
+                              scripts that call C:\GAM7\gam.exe need the new
+                              path.
    "quoted with curly (smart) quotes" (GAM 7.56 and newer)
                             - A value was pasted with curly quotes. Retype them
                               as straight quotes in that box (or in the CSV /
@@ -1990,10 +2007,14 @@
 
    MANUAL (bundled script): updategamgui.ps1 in the app folder is what the
    in-app updater runs. Run it yourself, e.g. a weekly scheduled task:
-       powershell -ExecutionPolicy Bypass -File "C:\GAM7\GAMGUI\updategamgui.ps1" -Quiet
+       powershell -ExecutionPolicy Bypass -File "C:\Users\<you>\GAMGUI\updategamgui.ps1" -Quiet
    It auto-detects a portable copy, a Setup.exe install, or both, and updates
    each one that is behind. Switches: -InstallType auto|zip|exe|both,
    -InstallRoot "<path>", -Force, -Launch, -Quiet. Every download is verified
-   against a SHA-256 published in the release notes. Update activity is logged
-   to <install>\Logs\GAMGUI-Update.log.
+   against a SHA-256 published in the release notes; with no published hash
+   nothing is installed. Update activity is logged to GAMGUI-Update.log in the
+   Logs folder GAMGUI itself uses: the portable folder's Logs for a portable
+   copy, %LOCALAPPDATA%\GAMGUI\Logs for the installed one. Run as
+   administrator, it only ever reopens the installed (Program Files) copy -
+   never a portable copy that other users could have changed.
 ================================================================================

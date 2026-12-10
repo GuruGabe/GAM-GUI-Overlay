@@ -1,6 +1,36 @@
 ================================================================================
   CHANGELOG - GAMGUI
 ================================================================================
+12-10-2026  v3.11 READY FOR GAM IN PROGRAM FILES; UPDATER SECURITY FIX.
+                  - The GAM team is moving GAM's Windows installer from C:\GAM7
+                    to C:\Program Files\GAM7 (GAM issue #2091): a folder made
+                    at the top of C: can be changed by every signed-in user,
+                    so anyone could swap gam.exe there. An update of an
+                    install in C:\GAM7 moves it.
+                  - GAMGUI finds GAM in the folder GAM's own installer reports,
+                    then C:\Program Files\GAM7, then C:\GAM7.
+                  - Settings > Set up GAM > Install GAM7 finds gam.exe where the
+                    installer put it (it looked only in C:\GAM7 before and
+                    would have called a good install a failure).
+                  - After Update GAM, if GAM moved, GAMGUI finds it again and
+                    saves the new place (desktop and browser).
+                  - The scheduled-script tip and the README no longer suggest
+                    C:\GAM7\... folders for scripts or for GAMGUI itself: keep
+                    them in a folder only you can change, such as one in your
+                    own profile.
+                  - SECURITY: when the installed (Program Files) copy updated
+                    itself, its updater ran as administrator and then reopened
+                    GAMGUI - preferring a portable copy in C:\GAM7\GAMGUI if
+                    one was there. Any signed-in user can put files in that
+                    folder, so a planted GAMGUI.exe would have run as
+                    administrator. updategamgui.ps1 2.4 starts only the
+                    installed copy from an administrator run, writes its log
+                    to %LOCALAPPDATA%\GAMGUI\Logs (not C:\GAM7\GAMGUI\Logs),
+                    and installs nothing whose SHA-256 is not in the release
+                    notes. Each update runs the updater of the copy being
+                    replaced, so this protects the updates after 3.11.
+                  - Tests: tests\test_v311_gam_folder.py,
+                    tests\test_v311_updater_admin.py.
 12-09-2026  v3.10 GAM 7.56: CURLY QUOTES AND THE YUBIKEY PIN PROMPT.
                   - Checked against GAM 7.56.00: every GAMGUI command is still
                     accepted by GAM's parser, and no command or option GAMGUI

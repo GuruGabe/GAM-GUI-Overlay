@@ -103,6 +103,47 @@ def windows_gam_path(environ=None):
     return drive.rstrip("\\/") + "\\GAM7\\gam.exe"
 
 
+def program_files_gam_dir(environ=None):
+    # 3.11: {autopf}\GAM7 - C:\Program Files\GAM7 - the folder GAM's Windows
+    # installer is moving to (GAM issue #2091; Jay Lee and Ross Scroggs,
+    # 12-09-2026). Only administrators can change files there.
+    env = environ if environ is not None else os.environ
+    base = env.get("ProgramW6432") or env.get("ProgramFiles") or "C:\\Program Files"
+    return base.rstrip("\\/") + "\\GAM7"
+
+
+def windows_gam_candidates(environ=None, entries=None):
+    # 3.11: every place GAM's Windows installer may have put gam.exe, best first:
+    #   1. the folder in GAM's own uninstall entry (InstallLocation) - where the
+    #      installer REALLY put it;
+    #   2. Program Files\GAM7 - the new default (program_files_gam_dir);
+    #   3. <system drive>\GAM7 - the default up to GAM 7.56 (windows_gam_path).
+    # entries: gam_install.windows_uninstall_entries() (read when None).
+    if entries is None:
+        entries = gam_install.windows_uninstall_entries()
+    out = []
+
+    def add(folder):
+        folder = (folder or "").strip().rstrip("\\/")
+        if folder:
+            path = folder + "\\gam.exe"
+            if path.lower() not in [p.lower() for p in out]:
+                out.append(path)
+    for entry in entries:
+        add(entry.get("location"))
+    add(program_files_gam_dir(environ))
+    add(os.path.dirname(windows_gam_path(environ)))
+    return out
+
+
+def find_windows_gam(environ=None, entries=None, isfile=os.path.isfile):
+    # 3.11: the first windows_gam_candidates() path that exists, or "".
+    for path in windows_gam_candidates(environ, entries):
+        if isfile(path):
+            return path
+    return ""
+
+
 def unix_gam_path(home=None):
     # The install script's default: $HOME/bin/gam7/gam.
     return os.path.join(home or os.path.expanduser("~"), "bin", "gam7", "gam")
@@ -130,7 +171,9 @@ def install_plan(release, system, machine):
         return ["Download %s from GAM's GitHub release" % name,
                 "Check its SHA-256 against GitHub's",
                 "Run it (Windows asks for administrator approval) - it installs GAM "
-                "in %s" % os.path.dirname(windows_gam_path())], ""
+                "in its default folder (%s; newer GAM installers use %s - GAM "
+                "issue #2091)" % (os.path.dirname(windows_gam_path()),
+                                  program_files_gam_dir())], ""
     if system in ("Darwin", "Linux"):
         return ["Run GAM's own install script (it downloads GAM %s into %s and adds "
                 "'gam' to your shell profile; it checks no SHA-256 - that is GAM's "
@@ -158,7 +201,9 @@ def perform_install(release, system, machine, out, on_proc=None, creationflags=0
                     if "cancel" in (done.stderr or "").lower() else ""))
         finally:
             shutil.rmtree(work, ignore_errors=True)
-        gam = windows_gam_path()
+        # 3.11: where the installer REALLY put gam.exe - C:\GAM7 or, with
+        # newer GAM installers, Program Files\GAM7 (GAM issue #2091).
+        gam = find_windows_gam() or windows_gam_path()
     elif system in ("Darwin", "Linux"):
         command = unix_install_command()
         out("> " + command[2] + "\n")

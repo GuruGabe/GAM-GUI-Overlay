@@ -858,7 +858,9 @@ Most people should just download the ready-to-run app:
    - **Portable (recommended for a shared folder / network share):** download
      **`GAMGUI-<version>-Windows.zip`**, **unzip it**, and keep the whole
      `GAMGUI` folder together (the `GAMGUI.exe` needs the `_internal` folder
-     next to it). A good place is `C:\GAM7\GAMGUI\`.
+     next to it). Keep it in a folder only you can change, such as
+     `C:\Users\<you>\GAMGUI\` - not a folder made at the top of `C:` (such
+     as `C:\GAM7`), which every signed-in user can change.
    - **Installer:** download **`GAMGUI-<version>-Setup.exe`** and run it. It
      installs to Program Files, adds Start-Menu and desktop shortcuts, and shows
      up in Add/Remove Programs like any Windows app. (Needs administrator
@@ -876,7 +878,9 @@ below.
 - If the top of the window says `gam: (not found)`, click **Locate gam.exe...**
   (**Settings -> Locate gam...**) and point it at your `gam` program. GAMGUI
   finds it automatically when GAM is installed the normal way - including
-  GAM7's default Mac/Linux folder `~/bin/gam7/gam` and `C:\GAM7` on Windows.
+  GAM7's default Mac/Linux folder `~/bin/gam7/gam` and, on Windows, the folder
+  GAM's installer used: `C:\Program Files\GAM7` (newer GAM installers -
+  [GAM issue #2091](https://github.com/GAM-team/GAM/issues/2091)) or `C:\GAM7`.
 - The top bar also shows **which `gam.cfg` GAM reads** and why. If yours lives
   somewhere else, click **Locate gam.cfg...** (top right) and pick it (see
   [Pointing GAMGUI at your gam.cfg](#pointing-gamgui-at-your-gamcfg)).
@@ -894,7 +898,7 @@ starts (if you're online) and, if one exists, **asks** whether to update. Click
 **Yes** and it closes, updates itself, and reopens on the new version - it never
 updates without your OK. It knows how it was installed and does the right thing:
 
-- a **portable** copy (an unzipped folder like `C:\GAM7\GAMGUI`) updates itself
+- a **portable** copy (an unzipped folder like `C:\Users\<you>\GAMGUI`) updates itself
   in place, keeping your `gamgui.ini` settings, Favorites / Recent
   (`gamgui_tasklists.json`), and `Logs`;
 - an **installed** copy (from the Setup.exe below) re-runs the installer with a
@@ -955,7 +959,11 @@ It auto-detects what you have - a **portable** copy, a **Setup.exe** install, or
 task). Updating the Setup.exe install needs administrator rights; the portable
 copy does not. The updater never force-closes a running portable copy - if it's
 open, it asks you to close it first. Update activity is logged to
-`<install>\Logs\GAMGUI-Update.log`.
+`GAMGUI-Update.log` in the Logs folder GAMGUI itself uses: the portable
+folder's `Logs` for a portable copy, `%LOCALAPPDATA%\GAMGUI\Logs` for the
+installed one. With no SHA-256 in the release notes nothing is installed. Run
+as administrator, the updater only ever reopens the installed (Program Files)
+copy - never a portable copy that other users could have changed.
 
 ---
 
@@ -1388,11 +1396,12 @@ Notes:
 |---------|-----|
 | Top bar shows `gam: (not found)` | Click **Locate gam.exe...**, or install GAM the standard way so it's on the PATH. |
 | A `.sh` report script doesn't run from cron (Mac/Linux) | Use the script's full path in the crontab line, make it executable (`chmod +x`), and run it once by hand. cron has a minimal environment, so the script sets GAM's path (and `GAMCFGDIR`, if you picked a gam.cfg) itself. |
-| A scheduled report script doesn't start from Task Scheduler | Keep the script in a folder whose path has no `& ( ) % ^ !` (e.g. `C:\GAM7\Scripts`); GAMGUI warns when you save to such a folder. Make sure the task's "Run as" account can read your GAM config folder. |
+| A scheduled report script doesn't start from Task Scheduler | Keep the script in a folder whose path has no `& ( ) % ^ !` (e.g. `C:\Users\<you>\GAM-Scripts`; a folder made at the top of `C:` can be changed by any signed-in user, so a script there that runs as an admin is not safe); GAMGUI warns when you save to such a folder. Make sure the task's "Run as" account can read your GAM config folder. |
 | `gam` works in Terminal but not in GAMGUI (Mac), or GAMGUI uses the wrong tenant | **Locate gam.cfg...** (top right) - see [Pointing GAMGUI at your gam.cfg](#pointing-gamgui-at-your-gamcfg). |
 | "Windows protected your PC" on launch | The app isn't code-signed. Click **More info -> Run anyway**. |
 | `is quoted with curly (smart) quotes` (GAM 7.56 and newer) | A value was pasted with curly quotes from Word, Outlook or a chat. Retype them as straight quotes in that box, or in the CSV or batch file. GAMGUI fixes curly double quotes in address boxes, the advanced box and **Run ANY GAM command** by itself. |
 | `yubikey_pin is "prompt" but there is no terminal` (GAM 7.56 and newer) | GAM's service account key is on a YubiKey that asks for its PIN, and GAMGUI runs GAM without a terminal. Run the command in a terminal, or in a Command Prompt run `set GAM_YUBIKEY_PIN=<your PIN>` (macOS / Linux: `export`) and start GAMGUI from that same window - the PIN lasts until the window closes. Never save the PIN as a permanent environment variable. |
+| After updating GAM, the top bar shows a different `gam` folder | GAM's Windows installer is moving GAM from `C:\GAM7` to `C:\Program Files\GAM7` ([GAM issue #2091](https://github.com/GAM-team/GAM/issues/2091)). GAMGUI finds and saves the new place by itself. Updating GAM there needs administrator approval, and your own scripts that call `C:\GAM7\gam.exe` need the new path. |
 | Commands return authorization errors | GAM isn't fully set up. Run **Diagnostics -> OAuth info** and re-authorize GAM. |
 | App won't start after unzipping | Keep `GAMGUI.exe` and its `_internal` folder together in one folder. |
 | A domain-wide search shows `exit code 50` or `60` | Normal on big domains - some mailboxes are always skipped; the results are still valid. |
