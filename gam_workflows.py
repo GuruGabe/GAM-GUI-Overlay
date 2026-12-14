@@ -58,6 +58,9 @@
 #   pircheck         Public Information Request: status + download - 2.90
 #   pirclose         Public Information Request: remove holds, close - 2.90
 #   pirlist          Public Information Request matters (CSV) - 2.90
+#   matterstart      Vault matter, guided (PIR engine, kind "matter") - 3.12
+#   mattercheck      Vault matter: status + download - 3.12
+#   matterclose      Vault matter: remove holds, close - 3.12
 #   unshare          Remove outside sharing listed in a report
 #   reshare          Put back sharing from an undo file
 #   drivewipe        PERMANENTLY delete a file from EVERYONE's Drive
@@ -113,7 +116,8 @@ from gam_catalog import (
     pir_matters_argv, pir_holds_argv, pir_delete_hold_argv, pir_close_argv,
     pir_group_members_argv, pir_id_from, pir_admin_from, pir_matter_ref, pir_record_new,
     pir_record_save, pir_record_load, pir_summary_text, PIR_MARKER, PIR_SERVICES,
-    pir_accounts_too_long, _pir_emails,
+    pir_accounts_too_long, _pir_emails, vault_lowercase_operators, pir_words,
+    MATTER_MARKER,
     _csv_file_column,
     admin_review_steps, admin_review_report, ADMIN_REVIEW_COLUMNS,      # 2.98
     security_review_steps, security_review_report, SECURITY_REVIEW_COLUMNS,  # 10-30-2026
@@ -3247,7 +3251,8 @@ def run_new_admin(io, plan, word, summary, gamhelp, on_created=None):
 # Workflows whose GAM commands carry private details (the requestor in the
 # matter name, the search words, the people searched). While one runs, the
 # desktop app logs only WHICH command ran, not its arguments or output.
-PRIVATE_WORKFLOWS = {"pirstart", "pircheck", "pirclose", "pirlist"}
+PRIVATE_WORKFLOWS = {"pirstart", "pircheck", "pirclose", "pirlist",
+                     "matterstart", "mattercheck", "matterclose"}             # 3.12
 
 
 def private_argv_label(argv):
@@ -3271,6 +3276,11 @@ def _pir_tag(rec):
     return ("matter " + matter) if matter else "request (matter not made yet)"
 
 
+def _pir_logname(rec):
+    # 3.12: how the GAMGUI log names the run - 'PIR' or 'Vault matter'.
+    return pir_words(rec.get("kind"))["log"]
+
+
 # 2.91: the longest Start waits for Vault before saying 'use Check later'.
 PIR_WAIT_MINUTES = 120
 
@@ -3280,14 +3290,17 @@ def _pir_now():
     return datetime.datetime.now().strftime("%m-%d-%Y %H:%M:%S")
 
 
-def prepare_pir_start(values, log_dir):
+def prepare_pir_start(values, log_dir, kind="pir"):
     # Checks the form (pir_criteria) and builds the Yes / No question shown
     # before anything is created. values["tz"]: the browser's time zone.
-    cr = pir_criteria(values, tz=(values.get("tz") or None))
-    record = os.path.join(cr["request_folder"], "request.json")
+    # kind (3.12): "pir" (Start a request) or "matter" (Create a matter).
+    words = pir_words(kind)
+    cr = pir_criteria(values, tz=(values.get("tz") or None), kind=kind)
+    record = os.path.join(cr["request_folder"], words["record"])
     if os.path.exists(record):
-        raise ValueError("%s already has a request record - use 'Check a request', or "
-                         "give this request another name." % cr["request_folder"])
+        raise ValueError("%s already has a %s record - use '%s', or give this %s another "
+                         "name." % (cr["request_folder"], words["thing"], words["check"],
+                                    words["thing"]))
     emails = list(cr["scope"]["emails"])
     if cr["scope"]["type"] == "csv":
         # The CSV is read now so a wrong file / column is refused before Run.
@@ -3304,23 +3317,51 @@ def prepare_pir_start(values, log_dir):
     who = {"people": "%d people" % len(emails), "csv": "%d people (CSV)" % len(emails),
            "group": "members of " + cr["scope"]["value"], "ou": "OU " + cr["scope"]["value"],
            "everyone": "EVERYONE in the domain - this can be very large"}[cr["scope"]["type"]]
-    ask = ("Start Public Information Request %s?\n\nVault matter: %s\nServices: %s\n"
+    if kind == "matter":
+        after = values.get("after") or "wait"
+        ask = ("Create Vault matter %s?\n\nServices: %s\nWhose data: %s\nDates: %s to %s\n"
+               "Hold: %s\nExports: %s\n\nThis creates the matter and a saved search%s%s for "
+               "each service. Nothing is deleted." % (
+                   pir_matter_name(cr), svc, who,
+                   values.get("start") or "no start", values.get("end") or "no end",
+                   "yes" if cr["hold"] else "no",
+                   {"wait": "yes - wait here and download them",
+                    "later": "yes - download them later",
+                    "none": "no - saved searches only"}.get(after, after),
+                   ", a hold" if cr["hold"] else "",
+                   " and an export" if cr["exports"] else ""))
+    else:
+        after = values.get("after") or "later"
+        ask = ("Start Public Information Request %s?\n\nVault matter: %s\nServices: %s\n"
            "Whose data: %s\nDates: %s to %s\nHold: %s\n\nThis creates the matter, a saved "
            "search%s and an export for each service. Nothing is deleted." % (
                cr["request"], pir_matter_name(cr), svc, who,
                values.get("start") or "no start", values.get("end") or "no end",
                "yes" if cr["hold"] else "no", ", a hold" if cr["hold"] else ""))
+    # 3.12: Vault reads a lowercase 'or' as a word to find, not an operator.
+    lower = vault_lowercase_operators(cr["terms"] + " " + (values.get("gsubject") or ""))
+    if lower:
+        ask += ("\n\nCHECK THE SEARCH WORDS: %s in lower case is searched as an ordinary "
+                "word. Vault's operators work only in CAPITALS (%s). Choose No to fix it."
+                % (", ".join("'%s'" % w for w in lower), ", ".join(w.upper() for w in lower)))
     return {"criteria": cr, "record": record, "emails": emails, "ask": ask,
-            "ask_title": "PUBLIC INFORMATION REQUEST",
+            "ask_title": words["title"],
             # 2.91: wait for Vault and download (the form's default), or stop.
-            "after": (values.get("after") or "later"), "wait_minutes": PIR_WAIT_MINUTES}
+            # 3.12: a matter can also say "none" (no exports).
+            "after": after, "wait_minutes": PIR_WAIT_MINUTES}
+
+
+def prepare_matter_start(values, log_dir):
+    # 3.12: Vault > Create a matter - Start a request's engine, kind "matter".
+    return prepare_pir_start(values, log_dir, kind="matter")
 
 
 def _pir_save(rec, plan):
     # The record and its plain-English summary, saved after EVERY step so a
     # failure or a closed window never loses what was already created.
     pir_record_save(plan["record"], rec)
-    with open(os.path.join(os.path.dirname(plan["record"]), "Request summary.txt"), "w",
+    with open(os.path.join(os.path.dirname(plan["record"]),
+                           pir_words(rec.get("kind"))["summary"]), "w",
               encoding="ascii", errors="replace", newline="\r\n") as handle:
         handle.write(pir_summary_text(rec))
 
@@ -3357,7 +3398,7 @@ def _pir_step(io, rec, plan, label, argv, code=None, key=None):
             rec["services"][code]["error"] = "%s: %s" % (label, reason[0])
         io.out("\n%s FAILED: %s\n" % (label, reason[0]))
     _pir_save(rec, plan)
-    io.log("PIR %s %s: %s" % (_pir_tag(rec), label, new_id or "FAILED"))
+    io.log(_pir_logname(rec) + " %s %s: %s" % (_pir_tag(rec), label, new_id or "FAILED"))
     return new_id
 
 
@@ -3368,7 +3409,8 @@ def run_pir_start(io, plan):
     # record save makes it); the read-only checks work in the parent.
     work = cr["folder"]
     os.makedirs(work, exist_ok=True)
-    io.out("\n===== PUBLIC INFORMATION REQUEST %s =====\n" % cr["request"])
+    words = pir_words(cr.get("kind"))
+    io.out("\n===== %s %s =====\n" % (words["title"], cr["request"]))
     # 1. Read-only: Vault answers, and no matter has this name yet.
     check_file = os.path.join(work, "_pirstart_matters.csv")
     rc = io.stream(pir_matters_argv(check_file), "pirstart")
@@ -3390,13 +3432,17 @@ def run_pir_start(io, plan):
     # NUMBER with another (or no) requestor, is a duplicate.
     number = cr["request"].lower()
     same = [m for m in matters if (m.get("name") or "").strip().lower() == name.lower()
-            or (PIR_MARKER in (m.get("description") or "")
+            or (cr.get("kind") != "matter" and PIR_MARKER in (m.get("description") or "")
                 and ((m.get("name") or "").strip().lower() == number
                      or (m.get("name") or "").strip().lower().startswith(number + " - ")))]
     if same:
-        io.out("\nA Vault matter for this request already exists ('%s') - nothing was "
-               "created. Use 'Check a request', or another request name.\n"
-               % (same[0].get("name") or "").strip())
+        if cr.get("kind") == "matter":
+            io.out("\nA Vault matter named '%s' already exists - nothing was created. Use "
+                   "'Check a matter', or another name.\n" % (same[0].get("name") or "").strip())
+        else:
+            io.out("\nA Vault matter for this request already exists ('%s') - nothing was "
+                   "created. Use 'Check a request', or another request name.\n"
+                   % (same[0].get("name") or "").strip())
         return
     emails = list(plan["emails"])
     if cr["scope"]["type"] == "group":
@@ -3457,6 +3503,16 @@ def run_pir_start(io, plan):
             io.out("  %s: %d messages%s\n" % (pir_label(code), total,
                    " (%d accounts could not be counted)" % len(errors) if errors else ""))
         _pir_save(rec, plan)
+    if not cr.get("exports", True):
+        # 3.12: a matter made without exports stops here.
+        _pir_save(rec, plan)
+        io.out("\n===== MADE =====\n  Matter: %s (%s)\n  Saved searches: %d%s. No exports "
+               "were made - '%s' > '%s' makes them from the saved searches.\n  Record: %s\n"
+               % (name, matter, len(cr["services"]),
+                  "; holds: %d" % len(cr["services"]) if cr["hold"] else "",
+                  words["check"], words["finish"], plan["record"]))
+        io.offer_folder(folder)
+        return
     for code in cr["services"]:
         if not _pir_step(io, rec, plan, "%s export" % pir_label(code),
                          pir_export_argv(cr, code, matter, rec["services"][code]["query"]),
@@ -3469,7 +3525,8 @@ def run_pir_start(io, plan):
     if plan.get("after") == "wait":
         _pir_wait_and_download(io, plan)
     else:
-        io.out("  Next: 'Check a request and download its exports' with\n  %s\n" % plan["record"])
+        io.out("  Next: '%s and download its exports' with\n  %s\n"
+               % (words["check"], plan["record"]))
     io.offer_folder(folder)                        # 2.92: open it (desktop)
 
 
@@ -3479,37 +3536,41 @@ def _pir_wait_and_download(io, plan):
     # Stop is safe: the record keeps everything; Check finishes later.
     check_plan = {"record": plan["record"], "matter": "", "mode": "check",
                   "folder": plan["criteria"]["folder"]}
+    check = pir_words(plan["criteria"].get("kind"))["check"]
     io.out("\nWaiting for Vault to build the exports - checking every minute, and "
            "downloading each one when it is ready. Stop is safe.\n")
     for _minute in range(plan.get("wait_minutes") or PIR_WAIT_MINUTES):
         if not io.wait(60):
             io.out("\nStopped waiting - nothing is lost. Download the exports later with "
-                   "'Check a request' and\n  %s\n" % plan["record"])
+                   "'%s' and\n  %s\n" % (check, plan["record"]))
             return False
         if run_pir_check(io, check_plan):
             return True
     io.out("\nVault is still building some exports after %d minutes. Download them later "
-           "with 'Check a request' and\n  %s\n" % (plan.get("wait_minutes") or PIR_WAIT_MINUTES,
-                                                    plan["record"]))
+           "with '%s' and\n  %s\n" % (plan.get("wait_minutes") or PIR_WAIT_MINUTES, check,
+                                       plan["record"]))
     return False
 
 
-def prepare_pir_check(values, log_dir):
+def prepare_pir_check(values, log_dir, kind="pir"):
     # Check / Close work from the request's record (request.json), or - when
-    # there is none - from a matter name or ID the admin types.
+    # there is none - from a matter name or ID the admin types. kind (3.12):
+    # "matter" for the Vault twins (matter.json; a bare record is a matter).
+    words = pir_words(kind)
+    thing = words["thing"]
     record = (values.get("record") or "").strip().strip('"')
     matter = (values.get("matter") or "").strip()
     if record:
         rec = pir_record_load(record)                 # refuses a wrong file now
         if not (rec.get("matter") or {}).get("id"):
-            raise ValueError("The Vault matter for this request was never created (see "
-                             "the record's steps). Delete the request's folder and start "
-                             "the request again.")
+            raise ValueError("The Vault matter for this %s was never created (see "
+                             "the record's steps). Delete the %s's folder and start "
+                             "the %s again." % (thing, thing, thing))
     elif not matter:
-        raise ValueError("Choose the request's record (request.json), or give the "
-                         "matter's name or ID.")
+        raise ValueError("Choose the %s's record (%s), or give the "
+                         "matter's name or ID." % (thing, words["record"]))
     return {"record": record, "matter": matter, "mode": (values.get("mode") or "check"),
-            "folder": (values.get("folder") or "").strip(), "offer": True}
+            "folder": (values.get("folder") or "").strip(), "offer": True, "kind": kind}
 
 
 def _pir_days_left(created):
@@ -3560,10 +3621,12 @@ def _pir_open(io, plan):
         return None
     matter_id, name = found
     folder = os.path.join(base, re.sub(r'[<>:"/\\|?*]', "_", name).strip(" .")[:80] or matter_id)
-    path = os.path.join(folder, "request.json")
+    kind = plan.get("kind") or "pir"
+    path = os.path.join(folder, pir_words(kind)["record"])
     if os.path.exists(path):
         return pir_record_load(path), path, folder
-    rec = {"marker": PIR_MARKER, "request": name, "requestor": "", "created": _pir_now(),
+    rec = {"marker": MATTER_MARKER if kind == "matter" else PIR_MARKER, "kind": kind,
+           "request": name, "requestor": "", "created": _pir_now(),
            "admin": "", "criteria": None, "matter": {"id": matter_id, "name": name},
            "services": {}, "steps": [], "closed": ""}
     return rec, path, folder
@@ -3610,6 +3673,7 @@ def _pir_finish(io, rec, save_plan):
         s["attempt"], s["status"], s["error"] = attempt, "IN_PROGRESS", ""
         s["downloaded"] = [d for d in s["downloaded"] if d.get("export") == s["export"]]
         made += 1
+    cr["exports"] = True                  # 3.12: a matter made without exports has them now
     _pir_save(rec, save_plan)
     return made
 
@@ -3655,12 +3719,14 @@ def _pir_package(io, rec, path, folder):
     missing = [s["label"] for s in rec["services"].values()
                if s["status"] != "COMPLETED" or not s["downloaded"]]
     if missing:
-        io.out("\nNot every export is downloaded yet (%s) - run 'Check a request' "
-               "first; nothing was packaged.\n" % ", ".join(missing))
+        io.out("\nNot every export is downloaded yet (%s) - run '%s' "
+               "first; nothing was packaged.\n" % (", ".join(missing),
+                                                    pir_words(rec.get("kind"))["check"]))
         return False
     save_plan = {"record": path}
     _pir_write_files(rec, folder)
-    _pir_save(rec, save_plan)                     # Request summary.txt is current
+    _pir_save(rec, save_plan)                     # Request / Matter summary.txt is current
+    summary = pir_words(rec.get("kind"))["summary"]
     name = "%s - package %s.zip" % (os.path.basename(folder.rstrip("\\/")),
                                     datetime.datetime.now().strftime("%m-%d-%Y_%H-%M-%S"))
     zpath = os.path.join(folder, name)
@@ -3672,16 +3738,16 @@ def _pir_package(io, rec, path, folder):
                 if os.path.isfile(full):
                     zf.write(full, d["file"].replace("\\", "/"))
                     count += 1
-        for extra in ("Request summary.txt", "Files.csv"):
+        for extra in (summary, "Files.csv"):
             zf.write(os.path.join(folder, extra), extra)
     digest = _pir_sha256(zpath)
     with open(zpath + ".sha256.txt", "w", encoding="ascii", newline="\r\n") as handle:
         handle.write("SHA-256 %s  %s\n" % (digest, name))
     rec["steps"].append("%s packaged %d files in %s (SHA-256 %s)" % (_pir_now(), count, name, digest))
     _pir_save(rec, save_plan)
-    io.log("PIR %s packaged %d files (SHA-256 %s)" % (_pir_tag(rec), count, digest))
-    io.out("\n===== PACKAGED =====\n  %s\n  %d files + Request summary.txt + Files.csv\n"
-           "  SHA-256 %s (also in %s.sha256.txt)\n" % (zpath, count, digest, name))
+    io.log(_pir_logname(rec) + " %s packaged %d files (SHA-256 %s)" % (_pir_tag(rec), count, digest))
+    io.out("\n===== PACKAGED =====\n  %s\n  %d files + %s + Files.csv\n"
+           "  SHA-256 %s (also in %s.sha256.txt)\n" % (zpath, count, summary, digest, name))
     return True
 
 
@@ -3724,7 +3790,7 @@ def _pir_download(io, rec, save_plan, folder, code, s, eid, matter, empty=False)
     else:
         io.out("  %s download FAILED (exit %s) - run Check again.\n" % (label, rc))
     rec["steps"].append("%s downloaded %s export (exit %s)" % (_pir_now(), label, rc))
-    io.log("PIR %s downloaded %s export %s (exit %s)" % (_pir_tag(rec), label, eid, rc))
+    io.log(_pir_logname(rec) + " %s downloaded %s export %s (exit %s)" % (_pir_tag(rec), label, eid, rc))
     return True
 
 
@@ -3747,11 +3813,13 @@ def _pir_check_inner(io, plan):
     os.makedirs(folder, exist_ok=True)
     matter = rec["matter"]["id"]
     save_plan = {"record": path}
-    io.out("\n===== %s REQUEST %s =====\n" % (
-        "FINISH" if plan["mode"] == "retry" else "CHECK", rec["request"]))
+    kw = pir_words(rec.get("kind"))
+    io.out("\n===== %s %s %s =====\n" % (
+        "FINISH" if plan["mode"] == "retry" else "CHECK", kw["thing"].upper(),
+        rec["request"]))
     if not matter:
         io.out("\nThe Vault matter was never created (see the record's steps). Delete the "
-               "folder %s and start the request again.\n" % folder)
+               "folder %s and start the %s again.\n" % (folder, kw["thing"]))
         return
     efile = os.path.join(folder, "_exports.csv")
     if io.stream(pir_exports_argv(efile, matter), "pircheck") == -1:
@@ -3783,8 +3851,8 @@ def _pir_check_inner(io, plan):
         return _pir_package(io, rec, path, folder)
     if plan["mode"] == "retry":
         if not rec.get("criteria"):
-            io.out("\n'Finish the request' needs the request's record (request.json) - "
-                   "nothing was changed.\n")
+            io.out("\n'%s' needs the %s's record (%s) - nothing was changed.\n"
+                   % (kw["finish"], kw["thing"], kw["record"]))
             return
         made = _pir_finish(io, rec, save_plan)
         _pir_save(rec, save_plan)
@@ -3794,20 +3862,28 @@ def _pir_check_inner(io, plan):
                     for s in rec["services"].values())
         io.out("\n===== %d made =====\n  Record: %s\n" % (made, path))
         if not whole:
-            io.out("  Something could not be made (see above) - fix it, then run 'Finish "
-                   "the request' again.\n")
+            io.out("  Something could not be made (see above) - fix it, then run '%s' "
+                   "again.\n" % kw["finish"])
             return False
         # 2.91 (live test 10-16-2026): Finish then waits and downloads, like
         # Start - Gabe expected a request to finish on its own.
         return _pir_wait_and_download(io, {"record": path, "criteria": cr,
                                            "wait_minutes": plan.get("wait_minutes")
                                            or PIR_WAIT_MINUTES})
+    crit = rec.get("criteria") or {}
+    if crit and not crit.get("exports", True) and not any(
+            s["export"] for s in rec["services"].values()):
+        # 3.12: a matter made with 'No exports now' - nothing to download.
+        io.out("\nThis %s was made without exports (saved searches only) - nothing to "
+               "download. '%s' makes the exports from the saved searches.\n"
+               % (kw["thing"], kw["finish"]))
+        return True
     if not rows:
         io.out("\nThe matter has no exports (or GAM could not list them - see above).\n")
     for code, s, row in pairs:
         status, eid = s["status"], row.get("id", "")
         words = {"COMPLETED": "done", "IN_PROGRESS": "still building",
-                 "FAILED": "failed - use 'Finish the request'"}.get(status, status)
+                 "FAILED": "failed - use '%s'" % kw["finish"]}.get(status, status)
         left = _pir_days_left(row.get("createTime") or "")
         # M6: Vault deletes an export 15 days after it was made - flag the
         # last 3 days (whole days; the time zone can shift it by one).
@@ -3826,7 +3902,7 @@ def _pir_check_inner(io, plan):
                 return
     for code, s in rec["services"].items():
         if not s["export"] and rec.get("criteria"):
-            io.out("  %-9s no export yet - use 'Finish the request'\n" % s["label"])
+            io.out("  %-9s no export yet - use '%s'\n" % (s["label"], kw["finish"]))
     _pir_write_files(rec, folder)                  # (fills in missing checksums)
     _pir_save(rec, save_plan)
     left = [s["label"] for s in rec["services"].values()
@@ -3840,6 +3916,16 @@ def _pir_check_inner(io, plan):
 def prepare_pir_close(values, log_dir):
     # Same input as Check: the record, or a matter name / ID.
     return prepare_pir_check(dict(values, mode="close"), log_dir)
+
+
+def prepare_matter_check(values, log_dir):
+    # 3.12: Vault > Check a matter (the request Check, kind "matter").
+    return prepare_pir_check(values, log_dir, kind="matter")
+
+
+def prepare_matter_close(values, log_dir):
+    # 3.12: Vault > Close a matter (the request Close, kind "matter").
+    return prepare_pir_check(dict(values, mode="close"), log_dir, kind="matter")
 
 
 def run_pir_close(io, plan):
@@ -3864,9 +3950,10 @@ def run_pir_close(io, plan):
     warn = ("\n\nNOT DOWNLOADED YET: %s. After closing, Check cannot download them "
             "until the matter is reopened in Vault - run Check first." % ", ".join(pending)
             if pending and rec.get("criteria") else "")
-    if not io.confirm("CLOSE PUBLIC INFORMATION REQUEST %s\n\nMatter: %s\n\nRemoves %d hold(s) "
+    if not io.confirm("CLOSE %s %s\n\nMatter: %s\n\nRemoves %d hold(s) "
                       "and closes the matter. Downloaded files and the record stay; the matter "
-                      "can be reopened in Vault.%s" % (rec["request"], rec["matter"]["name"],
+                      "can be reopened in Vault.%s" % (pir_words(rec.get("kind"))["title"],
+                                                         rec["request"], rec["matter"]["name"],
                                                          len(holds), warn), "CLOSE"):
         io.out("\nCanceled - nothing was changed.\n")
         return
@@ -3878,14 +3965,14 @@ def run_pir_close(io, plan):
             if code:
                 rec["services"][code]["hold"] = ""     # a second Close skips it
         rec["steps"].append("%s removed hold %s (exit %s)" % (_pir_now(), hold, rc))
-        io.log("PIR %s removed hold %s (exit %s)" % (_pir_tag(rec), hold, rc))
+        io.log(_pir_logname(rec) + " %s removed hold %s (exit %s)" % (_pir_tag(rec), hold, rc))
     rc, _out = io.capture(pir_close_argv(matter))
     if rc == 0:
         rec["closed"] = _pir_now()
         rec["steps"].append("%s closed the matter" % _pir_now())
     else:                                           # M5: never 'CLOSED' when it was not
         rec["steps"].append("%s close FAILED (exit %s)" % (_pir_now(), rc))
-    io.log("PIR %s closed matter %s (exit %s)" % (_pir_tag(rec), matter, rc))
+    io.log(_pir_logname(rec) + " %s closed matter %s (exit %s)" % (_pir_tag(rec), matter, rc))
     _pir_save(rec, {"record": path})
     io.out("\n===== %s =====\n  %d of %d hold(s) removed; matter %s.\n  Record: %s\n" % (
         "CLOSED" if rc == 0 and removed == len(holds) else "SEE THE LINES ABOVE",
@@ -4071,6 +4158,9 @@ WORKFLOWS = {
     "pircheck": (prepare_pir_check, run_pir_check, "log_dir"),            # 2.90
     "pirclose": (prepare_pir_close, run_pir_close, "log_dir"),            # 2.90
     "pirlist": (prepare_pir_list, run_pir_list, "log_dir"),               # 2.90
+    "matterstart": (prepare_matter_start, run_pir_start, "log_dir"),      # 3.12
+    "mattercheck": (prepare_matter_check, run_pir_check, "log_dir"),      # 3.12
+    "matterclose": (prepare_matter_close, run_pir_close, "log_dir"),      # 3.12
     "unshare": (prepare_unshare, run_unshare, "log_dir"),
     "reshare": (prepare_reshare, run_reshare, "log_dir"),
     "drivewipe": (prepare_drive_wipe, run_drive_wipe, "log_dir"),

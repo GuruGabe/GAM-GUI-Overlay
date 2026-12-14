@@ -1786,6 +1786,59 @@ PIR_LIST_NAME = "List requests (CSV)"
 PIR_AFTER_WAIT = "Wait here and download them (checks every minute)"
 PIR_AFTER_LATER = "Stop - I will download them later with 'Check a request'"
 
+# 3.12 (Gabe 12-14-2026): Vault's search operators work only in capitals -
+# a lowercase 'or' is searched as a word (Google's Vault help, "Use
+# operators to refine a search in Vault"). Shown on every Vault task that
+# takes search words and on Start a request.
+VAULT_OPERATOR_NOTE = (
+    "Search words: AND, OR, NOT and AROUND work only in CAPITALS - a lowercase "
+    "'and' / 'or' is searched as an ordinary word (budget OR invoice, not "
+    "budget or invoice). Use fewer than 20 ORs. Chat search treats every word "
+    "as AND, and Calendar search takes no operators.")
+VAULT_OPERATORS = ("and", "or", "not", "around")
+
+# 3.12 (Gabe 12-14-2026): Vault > 'Create a matter' - the Start a request
+# engine (one matter, a saved search per service, optional holds, exports)
+# for any Vault matter, with Check / Close twins. The record's 'kind' tells
+# the two apart ("pir" / "matter"); a matter keeps the description the admin
+# typed, so 'List requests' (PIR_MARKER in the description) never lists it.
+MATTER_MARKER = "Vault matter (GAMGUI)"
+MATTER_START_NAME = "Create a matter - searches, holds and exports (workflow)"
+MATTER_CHECK_NAME = "Check a matter and download its exports (workflow)"
+MATTER_CLOSE_NAME = "Close a matter - remove its holds, close it (DESTRUCTIVE)"
+MATTER_AFTER_WAIT = "Make exports - wait here and download them (checks every minute)"
+MATTER_AFTER_LATER = "Make exports - I will download them later with 'Check a matter'"
+MATTER_AFTER_NONE = "No exports now - saved searches only"
+PIR_WORDS = {
+    "pir": {"title": "PUBLIC INFORMATION REQUEST", "thing": "request",
+            "check": "Check a request", "finish": "Finish the request",
+            "record": "request.json", "summary": "Request summary.txt", "log": "PIR"},
+    "matter": {"title": "VAULT MATTER", "thing": "matter",
+               "check": "Check a matter", "finish": "Finish the matter",
+               "record": "matter.json", "summary": "Matter summary.txt",
+               "log": "Vault matter"},
+}
+
+
+def pir_words(kind):
+    # The words a request ("pir", also for old records with no kind) or a
+    # matter ("matter") run uses in its messages, files and log.
+    return PIR_WORDS.get(kind or "pir", PIR_WORDS["pir"])
+
+
+def vault_lowercase_operators(text):
+    # The operator words typed in lower or mixed case ('or', 'And'), each
+    # once, in the order typed. Words inside "double quotes" are a phrase
+    # and are left alone. [] when there are none.
+    import re as _re
+    unquoted = _re.sub(r'"[^"]*"', " ", text or "")
+    found = []
+    for word in _re.findall(r"[A-Za-z]+", unquoted):
+        low = word.lower()
+        if low in VAULT_OPERATORS and word != word.upper() and low not in found:
+            found.append(low)
+    return found
+
 
 def _pir_service_field(code, label):
     # One Include / Leave out dropdown per service (no bare on/off choices).
@@ -1800,6 +1853,37 @@ def _pir_record_field():
              "record", False, filepicker=True)
 
 
+def _vault_search_fields():
+    # 3.12: the boxes Start a request and Create a matter share - services,
+    # whose data, words, dates, Gmail extras, hold, format, collaborators.
+    return [
+        *[_pir_service_field(code, label) for code, label in PIR_SERVICES],
+        F("Whose data", "scopetype", valuemap={
+            "These people (emails, comma separated)": "people",
+            "People in a CSV column (file:column)": "csv",
+            "A group's members": "group",
+            "An OU (and its sub-OUs)": "ou",
+            "Everyone in the domain (very large)": "everyone"}),
+        F("Emails / file:column / group / OU path (blank only for Everyone)",
+          "scopeval", False),
+        F("Groups to search (group addresses - Groups only)", "groups", False),
+        F("Search words (blank = everything in the dates; AND / OR / NOT in CAPITALS)",
+          "terms", False),
+        F("From date (YYYY-MM-DD, optional)", "start", False),
+        F("To date (YYYY-MM-DD, optional, included)", "end", False),
+        F("Gmail only: From (optional)", "gfrom", False),
+        F("Gmail only: To (optional)", "gto", False),
+        F("Gmail only: Subject words (optional)", "gsubject", False),
+        F("Also place a hold (preserve the data while the request is open)",
+          "hold", default="No", valuemap={"No": "no",
+                                          "Yes - add a hold per service": "yes"}),
+        F("Gmail export format", "format", default="MBOX",
+          valuemap={"MBOX": "mbox", "PST (Outlook)": "pst"}),
+        F("Collaborators - share the matter with (emails, optional)",
+          "collaborators", False),
+    ]
+
+
 def _pir_tasks():
     folder = F("Folder for requests (each request gets its own folder)", "folder",
                default="C:\\GAMExports\\Public Information Requests")
@@ -1812,33 +1896,11 @@ def _pir_tasks():
           "folder. Google builds exports in minutes to hours: by default GAMGUI waits "
           "and downloads them into the request's folder (Stop is safe - 'Check a "
           "request' finishes later). Exports hold other people's mail and files - keep "
-          "the folder somewhere only the right people can open.",
+          "the folder somewhere only the right people can open. " + VAULT_OPERATOR_NOTE,
           "", [F("Request number or name (e.g. PIR 2026-0147)", "request"),
                F("Requestor (optional - added to the matter's name, which Vault users see)",
                  "requestor", False),
-               *[_pir_service_field(code, label) for code, label in PIR_SERVICES],
-               F("Whose data", "scopetype", valuemap={
-                   "These people (emails, comma separated)": "people",
-                   "People in a CSV column (file:column)": "csv",
-                   "A group's members": "group",
-                   "An OU (and its sub-OUs)": "ou",
-                   "Everyone in the domain (very large)": "everyone"}),
-               F("Emails / file:column / group / OU path (blank only for Everyone)",
-                 "scopeval", False),
-               F("Groups to search (group addresses - Groups only)", "groups", False),
-               F("Search words (blank = everything in the dates)", "terms", False),
-               F("From date (YYYY-MM-DD, optional)", "start", False),
-               F("To date (YYYY-MM-DD, optional, included)", "end", False),
-               F("Gmail only: From (optional)", "gfrom", False),
-               F("Gmail only: To (optional)", "gto", False),
-               F("Gmail only: Subject words (optional)", "gsubject", False),
-               F("Also place a hold (preserve the data while the request is open)",
-                 "hold", default="No", valuemap={"No": "no",
-                                                 "Yes - add a hold per service": "yes"}),
-               F("Gmail export format", "format", default="MBOX",
-                 valuemap={"MBOX": "mbox", "PST (Outlook)": "pst"}),
-               F("Collaborators - share the matter with (emails, optional)",
-                 "collaborators", False),
+               *_vault_search_fields(),
                # 2.91 (Gabe's first real request): Start used to stop after
                # making the exports; downloading them was a separate task.
                F("When the exports are made", "after", default=PIR_AFTER_WAIT,
@@ -1878,6 +1940,60 @@ def _pir_tasks():
           "Read-only.",
           "", [F("Folder for the results", "folder", default="C:\\GAMExports")],
           workflow="pirlist"),
+    ]
+
+
+def _matter_tasks():
+    # 3.12 (Gabe 12-14-2026): the guided 'Create matter' - Start a request's
+    # engine (gam_workflows run_pir_start) for any Vault matter, plus Check /
+    # Close twins worded for matters. Hold starts at No; exports at 'wait'.
+    folder = F("Folder for matters (each matter gets its own folder)", "folder",
+               default="C:\\GAMExports\\Vault matters")
+    record = F("The matter's record (matter.json) - or leave blank and give the matter",
+               "record", False, filepicker=True)
+    matter = F("Or the matter's name or ID (when there is no record)", "matter", False)
+    return [
+        T(MATTER_START_NAME,
+          "Creates ONE Vault matter step by step: a saved search for each service you "
+          "include (same people, words and dates), an optional hold, counts for Gmail "
+          "and Groups, and - unless you choose 'No exports now' - an export per "
+          "service, which GAMGUI waits for and downloads into the matter's folder (Stop "
+          "is safe - 'Check a matter' finishes later). A record of it all (matter.json "
+          "and Matter summary.txt) is saved in that folder. Exports hold other people's "
+          "mail and files - keep the folder somewhere only the right people can open. "
+          + VAULT_OPERATOR_NOTE,
+          "", [F("Matter name (also the name of its folder)", "request"),
+               F("Description (optional - Vault users see it)", "desc", False),
+               *_vault_search_fields(),
+               F("Exports", "after", default=MATTER_AFTER_WAIT,
+                 valuemap={MATTER_AFTER_WAIT: "wait", MATTER_AFTER_LATER: "later",
+                           MATTER_AFTER_NONE: "none"}),
+               folder],
+          workflow="matterstart"),
+        T(MATTER_CHECK_NAME,
+          "For a matter made with 'Create a matter': shows each export's status (done / "
+          "still building / failed, and the days left before Vault deletes it - 15 days "
+          "after it was made) and downloads every finished export not downloaded yet "
+          "into the matter's folder, one folder per service. Run it again later for the "
+          "rest. 'Finish the matter' makes whatever is missing - saved searches, holds "
+          "(when chosen) and exports, also for a matter made without exports - redoes "
+          "failed exports, then waits and downloads them. 'Package the matter' makes ONE "
+          ".zip - every downloaded file, Matter summary.txt and Files.csv (not "
+          "matter.json) - with its SHA-256 beside it.",
+          "", [record, matter,
+               F("What to do", "mode", default="Check and download",
+                 valuemap={"Check and download": "check",
+                           "Finish the matter - make what is missing (exports too), redo "
+                           "failed exports": "retry",
+                           "Package the matter (one .zip with its checksum)": "package"}),
+               folder],
+          workflow="mattercheck"),
+        T(MATTER_CLOSE_NAME,
+          "After you type CLOSE: removes the matter's holds and closes it. Downloaded "
+          "files, the record and the matter stay (a closed matter can be reopened with "
+          "'Reopen matter').",
+          "", [record, matter, folder],
+          destructive=True, workflow="matterclose"),
     ]
 
 
@@ -1943,21 +2059,23 @@ def _pir_gmail_people(text, op):
     return op + (items[0] if len(items) == 1 else "(%s)" % " OR ".join(items))
 
 
-def pir_criteria(values, tz=None):
+def pir_criteria(values, tz=None, kind="pir"):
     # The Start form -> one checked set of criteria shared by every service
     # (spec section 4). Raises ValueError in plain words. tz: the browser's
     # IANA zone (None = this computer's zone).
     import os
     request = (values.get("request") or "").strip()
     if not request:
-        raise ValueError("Enter the request number or name (e.g. PIR 2026-0147).")
+        raise ValueError("Enter the matter name." if kind == "matter" else
+                         "Enter the request number or name (e.g. PIR 2026-0147).")
     # M4 (10-16-2026): also no control characters (a pasted tab) and no
     # name Windows reserves for devices (CON, NUL, COM1... - with or
     # without an extension).
     if (_PIR_FOLDER_BAD.search(request) or request.endswith(".") or len(request) > 80
             or any(ord(ch) < 32 for ch in request)
             or _PIR_RESERVED.fullmatch(request.split(".")[0].strip())):
-        raise ValueError("The request name becomes a folder name - leave out < > : \" / "
+        raise ValueError("The " + ("matter" if kind == "matter" else "request")
+                         + " name becomes a folder name - leave out < > : \" / "
                          "\\ | ? * and tabs, do not use a Windows device name (CON, NUL, "
                          "COM1...), and keep it under 80 characters.")
     services = [code for code, _l in PIR_SERVICES if (values.get("svc_" + code) or "") == "yes"]
@@ -2005,7 +2123,12 @@ def pir_criteria(values, tz=None):
     # M3: absolute, because GAM resolves a relative path against its own
     # folder (drive_dir) while GAMGUI would read it from its own.
     folder = os.path.abspath(folder)
-    return {"request": request,
+    return {"request": request, "kind": kind,
+            # 3.12: a matter's description (as typed) and whether to export
+            # now (a request always exports).
+            "description": (" ".join((values.get("desc") or "").split())[:1000]
+                            if kind == "matter" else ""),
+            "exports": kind != "matter" or (values.get("after") or "wait") != "none",
             "requestor": " ".join((values.get("requestor") or "").split())[:100],
             "services": services, "scope": scope, "groups": groups, "terms": terms,
             "mail_terms": " ".join([terms] + extras).strip(), "start": start, "end": end,
@@ -2052,8 +2175,13 @@ def pir_matter_name(cr):
 def pir_matter_argv(cr, today):
     # The matter; the description carries the marker 'List requests' finds.
     # sendemails false: collaborators are added without a Google email.
-    argv = ["create", "vaultmatter", "name", pir_matter_name(cr), "description",
-            "%s. Started %s." % (PIR_MARKER, today)]
+    if cr.get("kind") == "matter":
+        # 3.12: a matter keeps the description the admin typed (none = none).
+        argv = ["create", "vaultmatter", "name", pir_matter_name(cr)] + (
+            ["description", cr["description"]] if cr.get("description") else [])
+    else:
+        argv = ["create", "vaultmatter", "name", pir_matter_name(cr), "description",
+                "%s. Started %s." % (PIR_MARKER, today)]
     if cr["collaborators"]:
         argv += ["collaborators", ",".join(cr["collaborators"]), "sendemails", "false"]
     return argv + ["returnidonly"]
@@ -2189,7 +2317,9 @@ def pir_admin_from(output):
 # --- PIR: the request record (request.json + Request summary.txt) -----------
 def pir_record_new(cr, now_text, admin):
     # Everything Check / Close need, filled in step by step by Start.
-    return {"marker": PIR_MARKER, "request": cr["request"], "requestor": cr["requestor"],
+    return {"marker": MATTER_MARKER if cr.get("kind") == "matter" else PIR_MARKER,
+            "kind": cr.get("kind") or "pir",
+            "request": cr["request"], "requestor": cr["requestor"],
             "created": now_text, "admin": admin, "criteria": cr, "matter": {"id": "", "name": ""},
             "services": {code: {"label": pir_label(code), "query": "", "hold": "", "export": "",
                                 "count": "", "status": "", "downloaded": [], "error": ""}
@@ -2216,8 +2346,10 @@ def pir_record_load(path):
             rec = json.load(handle)
     except (OSError, ValueError) as exc:
         raise ValueError("Cannot read the request record %s: %s" % (path, exc))
-    if not isinstance(rec, dict) or rec.get("marker") != PIR_MARKER or not rec.get("matter"):
-        raise ValueError("%s is not a GAMGUI request record (request.json)." % path)
+    if (not isinstance(rec, dict) or rec.get("marker") not in (PIR_MARKER, MATTER_MARKER)
+            or not rec.get("matter")):
+        raise ValueError("%s is not a GAMGUI request or matter record (request.json / "
+                         "matter.json)." % path)
     return rec
 
 
@@ -2230,8 +2362,10 @@ def pir_summary_text(rec):
                                                     len(scope.get("emails") or [])),
            "group": "members of " + scope.get("value", ""), "ou": "OU " + scope.get("value", ""),
            "everyone": "everyone in the domain"}.get(scope.get("type"), "(not recorded)")
-    lines = ["PUBLIC INFORMATION REQUEST - " + rec["request"],
+    lines = [pir_words(rec.get("kind"))["title"] + " - " + rec["request"],
              "=" * 60,
+             ("Description:  " + (cr.get("description") or "(none)"))
+             if rec.get("kind") == "matter" else
              "Requestor:    " + (rec.get("requestor") or "(not given)"),
              "Started:      %s by %s" % (rec.get("created", ""), rec.get("admin") or "?"),
              "Vault matter: %s (%s)" % (rec["matter"].get("name", ""),
@@ -7130,6 +7264,7 @@ TASKS = {
     destructive=True),
  ],
  "Vault": [
+  *_matter_tasks(),                       # 3.12: guided Create / Check / Close
   # Google Vault: legal holds, matters, and exports for eDiscovery and
   # retention. Complex options (queries, date ranges, export format/region,
   # encryption) go in each task's advanced box - see the GAM wiki 'Vault'
@@ -7191,7 +7326,7 @@ TASKS = {
     "Places a legal hold. Corpus is the data type. Scope it to specific "
     "accounts (comma separated) OR an OU. Query/terms/date-range options go "
     "in the advanced box, e.g.  terms project falcon  |  "
-    "starttime 2025-01-01 endtime 2025-12-31.",
+    "starttime 2025-01-01 endtime 2025-12-31. " + VAULT_OPERATOR_NOTE,
     "create hold matter {matter} name {name} corpus {corpus} [accounts {accounts}] [orgunit {ou}]",
     [F("Matter (name or ID)", "matter"), F("Hold name", "name"),
      F("Data type", "corpus", valuemap={"Gmail": "mail", "Drive": "drive",
@@ -7230,7 +7365,7 @@ TASKS = {
     "Saves a reusable search inside a matter (the same thing as a saved query "
     "in the Vault web UI). Scope it to accounts (comma separated) OR an OU. "
     "Search terms and date range go in the advanced box, e.g.  terms project "
-    "falcon  |  starttime 2025-01-01 endtime 2025-12-31.",
+    "falcon  |  starttime 2025-01-01 endtime 2025-12-31. " + VAULT_OPERATOR_NOTE,
     "create vaultquery {matter} name {name} corpus {corpus} [accounts {accounts}] [orgunit {ou}]",
     [F("Matter (name or ID)", "matter"), F("Saved query name", "name"),
      F("Data type", "corpus", valuemap={"Gmail": "mail", "Drive": "drive",
@@ -7261,7 +7396,7 @@ TASKS = {
     "Reports how many messages match a search, so you can size an export "
     "before you run it. Scope to accounts (comma separated) OR an OU. Add "
     "date range in the advanced box, e.g.  starttime 2025-01-01 endtime "
-    "2025-12-31.",
+    "2025-12-31. " + VAULT_OPERATOR_NOTE,
     "print vaultcounts matter {matter} corpus {corpus} [accounts {accounts}] [orgunit {ou}] {todrive}",
     [F("Matter (name or ID)", "matter"),
      F("Data type", "corpus", valuemap={"Gmail": "mail", "Groups": "groups"}),
@@ -7272,7 +7407,7 @@ TASKS = {
   T("Create export",
     "Starts a Vault export. Scope to accounts (comma separated) OR an OU. "
     "Format and region options are in the advanced box, e.g.  format mbox  |  "
-    "region us  |  starttime 2025-01-01 endtime 2025-12-31.",
+    "region us  |  starttime 2025-01-01 endtime 2025-12-31. " + VAULT_OPERATOR_NOTE,
     "create export matter {matter} name {name} corpus {corpus} [accounts {accounts}] [orgunit {ou}]",
     [F("Matter (name or ID)", "matter"), F("Export name", "name"),
      F("Data type", "corpus", valuemap={"Gmail": "mail", "Drive": "drive",
@@ -10551,6 +10686,7 @@ TASK_GROUPS = {
  ],
  "Vault": [
   ("Matters", [
+    MATTER_START_NAME, MATTER_CHECK_NAME, MATTER_CLOSE_NAME,
     "List matters", "Matter info", "Create matter",
     "Update matter (name / description / collaborators)", "Close matter",
     "Reopen matter", "Delete matter (DESTRUCTIVE)", "Undelete matter"]),

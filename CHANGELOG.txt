@@ -1,6 +1,34 @@
 ================================================================================
   CHANGELOG - GAMGUI
 ================================================================================
+12-14-2026  v3.12 VAULT: GUIDED 'CREATE A MATTER'; SEARCH OPERATORS IN CAPITALS.
+                  - Vault > Matters > 'Create a matter - searches, holds and
+                    exports (workflow)' (Gabe): like Public Information
+                    Requests > 'Start a request', for any Vault matter. Asks
+                    for the matter name and description, the services (Gmail,
+                    Drive, Chat, Calendar, Groups, Gemini), whose data, the
+                    search words and dates (plus From / To / Subject for
+                    Gmail), an optional hold and the collaborators, shows what
+                    it will create and asks first, then makes the matter, a
+                    saved search per service, the holds, Gmail / Groups counts
+                    and - unless 'No exports now' is chosen - an export per
+                    service that GAMGUI waits for and downloads. Hold starts
+                    at No; exports at 'wait here and download them'. The
+                    matter's folder gets matter.json and Matter summary.txt.
+                  - 'Check a matter and download its exports' and 'Close a
+                    matter - remove its holds, close it' (DESTRUCTIVE, type
+                    CLOSE) are the matter versions of Check / Close a request.
+                    'Finish the matter' also makes the exports of a matter
+                    created with 'No exports now'.
+                  - Vault's search operators AND, OR, NOT and AROUND work only
+                    in CAPITALS - a lowercase 'or' is searched as an ordinary
+                    word (Google's Vault help). Said on Create hold, Create a
+                    saved search query, Count matching items, Create export,
+                    Start a request and Create a matter; Start a request and
+                    Create a matter also point out a lowercase and / or / not
+                    / around in the search words before anything is made.
+                  - Tests: tests/test_v312_vault_matter.py (66 checks); the
+                    Public Information Request tests pass unchanged.
 12-10-2026  v3.11 READY FOR GAM IN PROGRAM FILES; UPDATER SECURITY FIX.
                   - The GAM team is moving GAM's Windows installer from C:\GAM7
                     to C:\Program Files\GAM7 (GAM issue #2091): a folder made

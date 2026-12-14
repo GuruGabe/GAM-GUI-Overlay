@@ -367,6 +367,23 @@ records only which commands ran - never the requestor, the search words or
 whose data was searched.
 
 ![Starting a Public Information Request in GAMGUI](docs/img/pir_start.png)
+
+**Create a matter (3.12).** The same guided steps for any Vault matter (a
+legal hold, an investigation): **Vault > Matters > Create a matter** asks for
+the matter's name and description, the services, whose data, the search
+words and dates, an optional hold and the collaborators, shows what it will
+create and asks first, then makes the matter, a saved search per service, the
+holds and - unless you choose **No exports now** - an export per service,
+which it waits for and downloads into the matter's own folder (`matter.json`,
+`Matter summary.txt`). **Check a matter** and **Close a matter** work like
+Check / Close a request; **Finish the matter** also makes the exports of a
+matter created without them.
+
+**Vault search words:** AND, OR, NOT and AROUND work only in CAPITALS. A
+lowercase `or` is searched as an ordinary word, so `budget or invoice` finds
+mail with all three words. Write `budget OR invoice`. Chat searches treat
+every word as AND, and Calendar searches take no operators. Start a request
+and Create a matter point out a lowercase operator before anything is made.
 **Email Cleanup** tasks - and, since 2.84, the **Gmail**
 message tasks (Search, Trash, Restore, Forward, Export...) - ask for From /
 Subject / Message-ID in plain boxes instead of Gmail search syntax.
@@ -987,7 +1004,7 @@ staff" is one form, not a script.
 | Org Units | The "folders" that decide policies; OU info; move users between them; **bulk** create/delete OUs from a CSV | [Org Units](https://github.com/GAM-team/GAM/wiki/Organizational-Units) |
 | Domains & Domain Aliases | Add/list domains and domain aliases; get a verification token and verify a domain | [Domains](https://github.com/GAM-team/GAM/wiki/Domains) |
 | Shared Drives | Create/rename/hide/delete + membership (name-or-ID); copy or exact-match sync one drive's members to another; **bulk** create/delete/add-member/remove-member/move-to-OU from a CSV | [Shared Drives](https://github.com/GAM-team/GAM/wiki/Shared-Drives) |
-| Vault | Matters, holds, exports - full eDiscovery lifecycle; download or copy Google Takeout export buckets | [Vault](https://github.com/GAM-team/GAM/wiki/Vault-Takeout) |
+| Vault | Matters, holds, exports - full eDiscovery lifecycle, including a guided Create a matter (searches, holds, exports, downloads); download or copy Google Takeout export buckets | [Vault](https://github.com/GAM-team/GAM/wiki/Vault-Takeout) |
 | Public Information Requests | One request = one Vault matter: search Gmail, Drive, Chat, Calendar, Groups and Gemini together, optional holds, exports downloaded into the request's folder, then close it | [Vault](https://github.com/GAM-team/GAM/wiki/Vault-Takeout) |
 | Gmail | Forwarding, delegates, send-as, filters, labels (rename/merge), IMAP/POP, signature; restore/spam/label/forward/export/import messages; send email to one user or a whole scope; **bulk** signature/vacation/forwarding-off/delegate across a scope | [Gmail](https://github.com/GAM-team/GAM/wiki/Users-Gmail-Settings) |
 | Chromebooks | Move, update, reboot, screenshot, powerwash, wipe, deprovision, inventory; **bulk** actions by OU/query/CSV; AUE dates, needs-attention, version & count reports; download device files (logs, screenshots) | [ChromeOS](https://github.com/GAM-team/GAM/wiki/ChromeOS-Devices) |

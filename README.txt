@@ -725,6 +725,24 @@
        setup commands use them; GamGui._gam_moved_check / gam_web._gam_moved
        find gam again after Update GAM when the old path is gone.
        Test: tests/test_v311_gam_folder.py.
+     - 3.12 VAULT MATTER + OPERATOR NOTE: gam_catalog._matter_tasks (Vault,
+       first; TASK_GROUPS 'Matters') run the PIR engine with kind "matter":
+       workflows matterstart / mattercheck / matterclose = prepare_matter_*
+       + run_pir_start / run_pir_check / run_pir_close. pir_words(kind) gives
+       each run's words and files (request.json / Request summary.txt vs
+       matter.json / Matter summary.txt; log prefix PIR / Vault matter); a
+       record without 'kind' (before 3.12) is a request. pir_criteria(kind=)
+       adds kind, description and exports ('after' = wait / later / none);
+       a matter's 'create vaultmatter' gets the typed description and NO
+       PIR_MARKER, so List requests never lists it; the request-number
+       duplicate rule is for requests only. _pir_finish makes missing
+       exports and sets criteria exports True. _vault_search_fields() = the
+       boxes both forms share. VAULT_OPERATOR_NOTE (AND / OR / NOT / AROUND
+       only in capitals - Google's 'Use operators to refine a search in
+       Vault') on Create hold / saved search / Count / Create export / both
+       starts; vault_lowercase_operators() adds a 'CHECK THE SEARCH WORDS'
+       paragraph to the Start / Create question (quoted phrases ignored).
+       Test: tests/test_v312_vault_matter.py.
      - 2.93 CALENDAR CSV COLUMN: idcol default 'calendarId' in the 3 Calendar
        bulk tasks (real 'gam user X print calendars' header checked 10-20:
        primaryEmail, calendarId, ... - no 'id'). Shared Drive bulk tasks keep

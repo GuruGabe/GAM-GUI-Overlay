@@ -56,7 +56,7 @@ import tkinter as tk           # The GUI toolkit that ships with Python
 from tkinter import ttk, messagebox, filedialog, scrolledtext, simpledialog
 
 APP_NAME = "GAMGUI"
-APP_VERSION = "3.11"
+APP_VERSION = "3.12"
 
 # GitHub repo that publishes GAMGUI releases, and the API endpoint used by the
 # built-in update check. The check only READS this public endpoint (no token).
@@ -3203,7 +3203,8 @@ class GamGui(tk.Tk):
                     text = "(" + str(exc) + ")"
             self.preview_box.insert("1.0", text)
             return
-        if self.current_task.get("workflow") in ("pirstart", "pircheck", "pirclose", "pirlist"):
+        if self.current_task.get("workflow") in ("pirstart", "pircheck", "pirclose", "pirlist",
+                                                 "matterstart", "mattercheck", "matterclose"):
             # 2.90: Public Information Requests - what Run will do. Start also
             # checks the form here, so a problem shows before Run.
             self.preview_box.delete("1.0", "end")
@@ -3218,10 +3219,23 @@ class GamGui(tk.Tk):
                             "what is missing and redoes failed exports.",
                 "pirclose": "Click Run: you type CLOSE, then the request's holds are removed "
                             "and its Vault matter is closed.",
-                "pirlist": "Click Run: lists the request matters (read-only)."}[wf_name]
-            if wf_name == "pirstart":
+                "pirlist": "Click Run: lists the request matters (read-only).",
+                # 3.12: Vault > Create / Check / Close a matter.
+                "matterstart": "Click Run: GAMGUI shows what it will create and asks first, "
+                               "then creates the Vault matter, a saved search per service, "
+                               "holds (if chosen), Gmail / Groups counts and - unless 'No "
+                               "exports now' - an export per service, then (by default) "
+                               "waits and downloads the exports.",
+                "mattercheck": "Click Run: shows each export's status and downloads the "
+                               "finished ones (read-only in Vault). 'Finish the matter' "
+                               "instead makes what is missing (exports too) and redoes "
+                               "failed exports.",
+                "matterclose": "Click Run: you type CLOSE, then the matter's holds are "
+                               "removed and it is closed."}[wf_name]
+            if wf_name in ("pirstart", "matterstart"):
                 try:
-                    pir_criteria(self._collect_values())
+                    pir_criteria(self._collect_values(),
+                                 kind="matter" if wf_name == "matterstart" else "pir")
                 except ValueError as exc:
                     text = "(" + str(exc) + ")"
             self.preview_box.insert("1.0", text)
@@ -3747,7 +3761,8 @@ class GamGui(tk.Tk):
                         "oldcontacts", "vacationhtml", "sheetprotect", "csvtools",
                         "sdempty", "iptrace", "linkclicks", "lockmany",
                         "foreignsignins", "pirstart", "pircheck", "pirclose",
-                        "pirlist", "adminreview", "secreview", "contactclean",
+                        "pirlist", "matterstart", "mattercheck", "matterclose",
+                        "adminreview", "secreview", "contactclean",
                         "rmcontacts", "mailcopy"):
                 # 2.87: Ross's sharing / Shared Drive scripts, done by GAM.
                 self._run_shared_workflow(wf)

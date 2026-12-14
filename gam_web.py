@@ -980,11 +980,15 @@ def _workflow_values(task, data):
     if task["workflow"] in ("pirstart", "pircheck", "pirclose") and \
             not (values.get("folder") or "").strip():
         values["folder"] = os.path.join(_web_workflow_dirs()[0], "Public Information Requests")
+    # 3.12: Vault > Create / Check / Close a matter - one folder per matter.
+    if task["workflow"] in ("matterstart", "mattercheck", "matterclose") and \
+            not (values.get("folder") or "").strip():
+        values["folder"] = os.path.join(_web_workflow_dirs()[0], "Vault matters")
     # 2.90: the browser's time zone (IANA name), so dates the person typed
     # mean THEIR local dates - the server may be in another zone. Blank =
     # the server's own zone. Cut to 64 characters (zone names are short).
     # Only Start takes dates; other workflows' values stay as they were.
-    if task["workflow"] == "pirstart":
+    if task["workflow"] in ("pirstart", "matterstart"):
         values["tz"] = str(data.get("tz") or "")[:64]
     return values
 
