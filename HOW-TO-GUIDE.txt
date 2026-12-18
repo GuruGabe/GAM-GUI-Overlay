@@ -667,6 +667,10 @@
       their own. Tell IT; "How to fix..." in that window shows them what to
       do. "Remind me next time" closes it for now.
 
+  "YubiKey - Is YubiKey inserted?"
+      GAM signs in with a security key (a YubiKey) that is not plugged in.
+      Plug it in and try again. If you were never given one, tell IT.
+
   The output shows red-looking errors or an exit code that is not 0
       Copy everything in the output box and send it to IT. The exact text
       is what they need.

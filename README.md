@@ -345,7 +345,7 @@ the task does.
 **Public Information Requests (2.90).** Vault searches one service at a time;
 a public information request usually needs several. **Start a request** asks
 for the request number, the services (any mix of Gmail, Drive, Chat,
-Calendar, Groups and Gemini), whose data, the search words and dates (plus
+Calendar, Groups, Gemini and Gemini in Workspace apps), whose data, the search words and dates (plus
 From / To / Subject for Gmail), then creates one Vault matter with a saved
 search, an optional hold and an export for each service, and counts the
 Gmail and Groups messages. Everything is recorded in the request's own
@@ -1081,7 +1081,7 @@ staff" is one form, not a script.
 | Domains & Domain Aliases | Add/list domains and domain aliases; get a verification token and verify a domain | [Domains](https://github.com/GAM-team/GAM/wiki/Domains) |
 | Shared Drives | Create/rename/hide/delete + membership (name-or-ID); copy or exact-match sync one drive's members to another; **bulk** create/delete/add-member/remove-member/move-to-OU from a CSV | [Shared Drives](https://github.com/GAM-team/GAM/wiki/Shared-Drives) |
 | Vault | Matters, holds, exports - full eDiscovery lifecycle, including a guided Create a matter (searches, holds, exports, downloads); download or copy Google Takeout export buckets | [Vault](https://github.com/GAM-team/GAM/wiki/Vault-Takeout) |
-| Public Information Requests | One request = one Vault matter: search Gmail, Drive, Chat, Calendar, Groups and Gemini together, optional holds, exports downloaded into the request's folder, then close it | [Vault](https://github.com/GAM-team/GAM/wiki/Vault-Takeout) |
+| Public Information Requests | One request = one Vault matter: search Gmail, Drive, Chat, Calendar, Groups, Gemini and Gemini in Workspace apps together, optional holds, exports downloaded into the request's folder, then close it | [Vault](https://github.com/GAM-team/GAM/wiki/Vault-Takeout) |
 | Gmail | Forwarding, delegates, send-as, filters, labels (rename/merge), IMAP/POP, signature; restore/spam/label/forward/export/import messages; send email to one user or a whole scope; **bulk** signature/vacation/forwarding-off/delegate across a scope | [Gmail](https://github.com/GAM-team/GAM/wiki/Users-Gmail-Settings) |
 | Chromebooks | Move, update, reboot, screenshot, powerwash, wipe, deprovision, inventory; **bulk** actions by OU/query/CSV; AUE dates, needs-attention, version & count reports; download device files (logs, screenshots) | [ChromeOS](https://github.com/GAM-team/GAM/wiki/ChromeOS-Devices) |
 | Chrome Browsers & Policies | Chrome policies per OU (show/set/remove, schemas); managed browsers, enrollment tokens, Chrome profiles; installed-extension audit; networks; Chrome version history | [Chrome Policies](https://github.com/GAM-team/GAM/wiki/Chrome-Policies) |

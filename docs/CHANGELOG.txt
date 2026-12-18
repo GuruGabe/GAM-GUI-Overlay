@@ -1,6 +1,22 @@
 ================================================================================
   CHANGELOG - GAMGUI
 ================================================================================
+12-18-2026  v3.14 GAM 7.56.03 - 7.57.00: GEMINI IN WORKSPACE APPS IN VAULT; 3072-BIT KEYS.
+                  - Vault: the new data type "Gemini in Workspace apps"
+                    (Gemini in Gmail, Docs and the other Workspace apps;
+                    GAM 7.57.00) on Create hold, Create saved query and
+                    Create export, and as a service in Public Information
+                    Requests and Create a matter (off unless chosen). Its
+                    exports are JSON. Create hold and Create export also
+                    offer the Gemini app now.
+                  - Rotate service account key: 3072 bit (GAM 7.56.03 and
+                    newer; GAM no longer makes 1024-bit keys).
+                  - GAMGUI asks before running either with an older GAM.
+                  - A plain-English hint for GAM 7.56.04's
+                    "YubiKey - Is YubiKey inserted?".
+                  - Checked against GAM 7.57.00: every GAMGUI command
+                    still parses (tests/parse_check_gam.py).
+                  - Test: tests/test_v314_gam757.py.
 12-17-2026  v3.13 A WARNING WHEN GAMGUI OR GAM RUNS FROM A FOLDER OTHERS CAN CHANGE.
                   - Windows: a moment after GAMGUI starts, it checks whether
                     other people who sign in to the computer (Everyone,

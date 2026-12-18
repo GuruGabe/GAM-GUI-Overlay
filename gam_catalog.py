@@ -1777,7 +1777,10 @@ PIR_CATEGORY = "Public Information Requests"
 PIR_MARKER = "Public Information Request (GAMGUI)"
 # (Vault corpus, the name people know). Voice is left out on purpose (spec 10).
 PIR_SERVICES = [("mail", "Gmail"), ("drive", "Drive"), ("hangouts_chat", "Chat"),
-                ("calendar", "Calendar"), ("groups", "Groups"), ("gemini", "Gemini")]
+                ("calendar", "Calendar"), ("groups", "Groups"), ("gemini", "Gemini"),
+                # 3.14: GAM 7.57.00 - Gemini in Gmail, Docs and the other
+                # Workspace apps (Vault's GEMINI_IN_WORKSPACE; JSON export).
+                ("gemini_in_workspace", "Gemini in Workspace apps")]
 PIR_DEFAULT_ON = {"mail", "drive", "hangouts_chat"}
 PIR_START_NAME = "Start a request - search and export (workflow)"
 PIR_CHECK_NAME = "Check a request and download its exports (workflow)"
@@ -2738,6 +2741,7 @@ TASKS = {
        "Replace only the key this PC uses": "replace_current",
        "Delete every other key": "retain_none"}),
      F("Key size", "keysize", valuemap={"2048 bit (GAM default)": "2048",
+       "3072 bit (GAM 7.56.03 or newer)": "3072",
        "4096 bit": "4096"}),
           F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)],
     destructive=True),
@@ -7331,7 +7335,8 @@ TASKS = {
     [F("Matter (name or ID)", "matter"), F("Hold name", "name"),
      F("Data type", "corpus", valuemap={"Gmail": "mail", "Drive": "drive",
        "Groups": "groups", "Calendar": "calendar", "Chat": "hangouts_chat",
-       "Voice": "voice"}),
+       "Voice": "voice", "Gemini": "gemini",
+       "Gemini in Workspace apps": "gemini_in_workspace"}),
      F("Account email(s), comma separated (optional)", "accounts", False),
      F("OU path instead of accounts (optional)", "ou", False),
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)]),
@@ -7370,7 +7375,8 @@ TASKS = {
     [F("Matter (name or ID)", "matter"), F("Saved query name", "name"),
      F("Data type", "corpus", valuemap={"Gmail": "mail", "Drive": "drive",
        "Groups": "groups", "Calendar": "calendar", "Chat": "hangouts_chat",
-       "Voice": "voice", "Gemini": "gemini"}),
+       "Voice": "voice", "Gemini": "gemini",
+       "Gemini in Workspace apps": "gemini_in_workspace"}),
      F("Account email(s), comma separated (optional)", "accounts", False),
      F("OU path instead of accounts (optional)", "ou", False),
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)]),
@@ -7407,12 +7413,15 @@ TASKS = {
   T("Create export",
     "Starts a Vault export. Scope to accounts (comma separated) OR an OU. "
     "Format and region options are in the advanced box, e.g.  format mbox  |  "
-    "region us  |  starttime 2025-01-01 endtime 2025-12-31. " + VAULT_OPERATOR_NOTE,
+    "region us  |  starttime 2025-01-01 endtime 2025-12-31. Gemini exports are "
+    "XML and Gemini in Workspace apps exports are JSON (GAM chooses; "
+    "Gemini in Workspace apps needs GAM 7.57.00 or newer). " + VAULT_OPERATOR_NOTE,
     "create export matter {matter} name {name} corpus {corpus} [accounts {accounts}] [orgunit {ou}]",
     [F("Matter (name or ID)", "matter"), F("Export name", "name"),
      F("Data type", "corpus", valuemap={"Gmail": "mail", "Drive": "drive",
        "Groups": "groups", "Calendar": "calendar", "Chat": "hangouts_chat",
-       "Voice": "voice"}),
+       "Voice": "voice", "Gemini": "gemini",
+       "Gemini in Workspace apps": "gemini_in_workspace"}),
      F("Account email(s), comma separated (optional)", "accounts", False),
      F("OU path instead of accounts (optional)", "ou", False),
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)]),
@@ -15308,6 +15317,15 @@ GAM_ERROR_HELP = [
      "Command Prompt run  set GAM_YUBIKEY_PIN=<your PIN>  (macOS / Linux: "
      "export) and start GAMGUI from that same window. Do not save the PIN as "
      "a permanent environment variable."),
+    # 3.14: GAM 7.56.04 - "YubiKey - Is YubiKey inserted?" when
+    # oauth2service.json says "key_type": "yubikey" and no YubiKey answers.
+    (r"YubiKey - Is YubiKey inserted\?",
+     "GAM's service account key is on a YubiKey (\"key_type\": \"yubikey\" in "
+     "oauth2service.json) and GAM could not find it. Plug the YubiKey into "
+     "this computer (on a Remote Desktop session it must be plugged into the "
+     "computer GAM runs on, or passed through) and run the task again. If "
+     "this computer should not use a YubiKey, ask whoever set up GAM which "
+     "oauth2service.json it should use."),
     # 2.71: GAM prints BOTH of these when Google refuses a service (seen in
     # GAM issue #1991 for 'print cigroups' - the admin had run oauth create
     # several times without it helping), so the plain "sign in again" hint
@@ -15457,6 +15475,11 @@ GAM_VERSION_NEEDS = [
     # _getCalendarEventAttribute).
     ("movesubfilesownedby", (), "7.51.00"),
     ("mapattendeedomain", (), "7.51.00"),
+    # 3.14: GAM 7.56.03 added 3072-bit service account keys (and removed
+    # 1024, which GAMGUI never offered); GAM 7.57.00 added the Vault data
+    # type gemini_in_workspace (GamUpdate.txt; GAM source).
+    ("3072", ("localkeysize",), "7.56.03"),
+    ("gemini_in_workspace", (), "7.57.00"),
 ]
 
 

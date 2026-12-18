@@ -810,6 +810,16 @@
        gam_web: /api/foldersafety + folderCheck() banner (localStorage
        gamwebFolderIgnore). Tests: tests/test_v313_folder_safety.py (real
        icacls on a test folder in the profile), test_v313_folder_warning.py.
+     - 3.14 GAM 7.57.00: Vault corpus gemini_in_workspace (GAM 7.57.00
+       VAULT_CORPUS_ARGUMENT_MAP 'geminiinworkspace' -> GEMINI_IN_WORKSPACE;
+       VAULT_CORPUS_EXPORT_FORMATS JSON, GAM's default when no format is
+       given) on Create hold / saved query / export and PIR_SERVICES (so
+       PIR Start + Create a matter offer it, off by default; holds take the
+       scope only, like the other non-Gmail/Groups corpora). Rotate sakey
+       localkeysize 3072 (GAM 7.56.03 getChoice 2048|3072|4096). Both in
+       GAM_VERSION_NEEDS. GAM_ERROR_HELP: 'YubiKey - Is YubiKey inserted?'
+       (GAM 7.56.04 yubikey.py, YUBIKEY_NOT_FOUND_RC). Test:
+       tests/test_v314_gam757.py.
      - 2.93 CALENDAR CSV COLUMN: idcol default 'calendarId' in the 3 Calendar
        bulk tasks (real 'gam user X print calendars' header checked 10-20:
        primaryEmail, calendarId, ... - no 'id'). Shared Drive bulk tasks keep
