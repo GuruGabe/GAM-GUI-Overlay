@@ -872,16 +872,17 @@ Most people should just download the ready-to-run app:
 1. Go to the **[Releases](https://github.com/GuruGabe/GAM-GUI-Overlay/releases)**
    page of this repository.
 2. Pick **one** of two Windows options from the latest release:
-   - **Portable (recommended for a shared folder / network share):** download
-     **`GAMGUI-<version>-Windows.zip`**, **unzip it**, and keep the whole
-     `GAMGUI` folder together (the `GAMGUI.exe` needs the `_internal` folder
-     next to it). Keep it in a folder only you can change, such as
-     `C:\Users\<you>\GAMGUI\` - not a folder made at the top of `C:` (such
-     as `C:\GAM7`), which every signed-in user can change.
-   - **Installer:** download **`GAMGUI-<version>-Setup.exe`** and run it. It
-     installs to Program Files, adds Start-Menu and desktop shortcuts, and shows
-     up in Add/Remove Programs like any Windows app. (Needs administrator
-     rights.)
+   - **Installer (recommended):** download **`GAMGUI-<version>-Setup.exe`** and
+     run it. It installs to `C:\Program Files\GAMGUI`, which only
+     administrators can change, adds Start-Menu and desktop shortcuts, and
+     shows up in Add/Remove Programs like any Windows app. (Needs administrator
+     rights.) [Why the installer?](#why-the-installer-setupexe-is-the-safer-choice-on-windows)
+   - **Portable:** download **`GAMGUI-<version>-Windows.zip`**, **unzip it**,
+     and keep the whole `GAMGUI` folder together (the `GAMGUI.exe` needs the
+     `_internal` folder next to it). Keep it in a folder only you can change,
+     such as `C:\Users\<you>\GAMGUI\` - **not** a folder made at the top of
+     `C:` (such as `C:\GAM7`) or a shared network folder, which other people
+     can change.
 3. Start GAMGUI (double-click **`GAMGUI.exe`**, or use the shortcut the
    installer created). Windows may warn about an unrecognized app because it
    isn't code-signed; choose **More info -> Run anyway**.
@@ -890,6 +891,81 @@ macOS (`.dmg`) and Linux (`.deb` / `.rpm` / `.tar.gz`) builds are attached to
 each release too. No Python or extra downloads are needed for any of them. If
 you'd rather build it yourself, see [Build from source](#build-from-source)
 below.
+
+### Why the installer (Setup.exe) is the safer choice on Windows
+
+**Short version:** a program is only as safe as the folder it runs from.
+`C:\Program Files` can be changed only by administrators. Most other folders -
+especially a folder someone made at the top of `C:` (such as `C:\GAM7` or
+`C:\Tools`) or a network share - can be changed by **every person who signs in
+to the computer**.
+
+**Why that matters for GAMGUI.** GAMGUI runs GAM, and GAM signs in to Google as
+**you** - usually a Google Workspace super administrator. If someone else can
+change the folder GAMGUI (or GAM) runs from, they can:
+
+- replace `GAMGUI.exe` or `gam.exe` with their own program;
+- add a file the program loads when it starts (a portable GAMGUI loads Python
+  and its libraries from the `_internal` folder next to it), so the real
+  program runs *their* code too;
+- delete the program or rename the folder and put a copy of their own there.
+
+Nothing looks different. The next time you - or any other administrator -
+start it, their code runs with **your** Windows rights and **your** Google
+administrator sign-in: it can read every mailbox, make itself a super admin,
+or copy GAM's sign-in files. On a school computer the "someone" can be any
+student or staff account, or a compromised one. That is why Windows itself
+puts programs in `C:\Program Files`.
+
+**Why a folder at the top of `C:` is open to everyone.** Windows lets every
+signed-in user (the *Authenticated Users* group) make folders in `C:\`, and a
+folder made there gives that whole group permission to **change** everything in
+it. So `C:\GAM7` - GAM's own default folder until now - can be changed by any
+user. (The GAM team is moving GAM's installer to `C:\Program Files\GAM7` for
+exactly this reason - [GAM issue #2091](https://github.com/GAM-team/GAM/issues/2091).)
+A network share is the same story: whoever can write to the share can change
+the program for everyone who runs it from there.
+
+**What the installer does differently:**
+
+| | Setup.exe (installed) | Portable zip |
+|---|---|---|
+| Where the program lives | `C:\Program Files\GAMGUI` - only administrators can change it | wherever you unzip it - safe only in a folder only you can change |
+| Settings and logs | each person's own `%LOCALAPPDATA%\GAMGUI` | next to the program |
+| Updates | the in-app updater re-runs the new Setup.exe (one administrator prompt), checked against the release's published SHA-256 | the in-app updater replaces the files in place |
+| Uninstall | Add/Remove Programs, like any Windows app | delete the folder |
+| Start menu / desktop shortcuts | yes | make your own |
+
+Since 3.11 an **elevated** update installs and starts only the Program Files
+copy - never a portable copy in a folder other people could have changed.
+
+**When portable is still fine:** in a folder only you (and administrators) can
+change, such as `C:\Users\<you>\GAMGUI`, or on a USB drive you keep. Not in
+`C:\GAM7`, not in another folder made at the top of `C:`, and not on a shared
+network folder.
+
+**GAMGUI tells you (3.13).** On Windows GAMGUI checks, a moment after it
+starts, whether other people can change the folder **GAMGUI** or **GAM** runs
+from. If they can, a window names the folder, the group (for example
+*Authenticated Users*) and what to do:
+
+- **How to fix...** shows two ways: install with Setup.exe (or, for GAM, the
+  GAM installer that uses Program Files), **or** keep the folder and secure it
+  yourself - five `icacls` commands to paste into a Command Prompt opened with
+  *Run as administrator* (a **Copy the commands** button puts them on the
+  clipboard). They make Administrators the folder's owner, give SYSTEM and
+  Administrators full control and everyone else read-and-run only. Afterwards
+  anything that writes into that folder (a portable copy's updater, scripts
+  that save logs there) needs *Run as administrator*.
+- **Remind me next time** closes the window.
+- **Don't warn me about these folders** - you accept the risk for these
+  folders; a different folder still warns.
+- **Help > Warn at startup about folders other people can change** turns the
+  warning off (or back on) for good; **Help > Check for folders other people
+  can change...** checks any time.
+
+GAMGUI only *reads* folder permissions; it never changes them. The browser
+version shows the same warning as a banner at the top of the page.
 
 ### Step 3 - First launch
 - If the top of the window says `gam: (not found)`, click **Locate gam.exe...**
@@ -1065,6 +1141,13 @@ command and refuses to switch, so the dropdown shows that section, locked
 
 GAMGUI runs real commands against your live Google Workspace. It's built to be
 careful, but treat it with respect:
+
+- **Run it from a folder only administrators (or you) can change (3.13).**
+  Anyone who can change the folder GAMGUI or GAM runs from can swap in their
+  own program, which then runs with your Google administrator sign-in. Use
+  the Setup.exe install; GAMGUI warns at startup when a folder is open to
+  other people and shows how to fix it - see
+  [Why the installer](#why-the-installer-setupexe-is-the-safer-choice-on-windows).
 
 - **It can do whatever your GAM can do.** GAMGUI has no permissions of its own -
   give it to people you trust with that level of access, and think about who

@@ -273,21 +273,65 @@
    From the Releases page (https://github.com/GuruGabe/GAM-GUI-Overlay/releases)
    choose ONE Windows option:
 
-   PORTABLE (recommended for a folder or network share):
+   INSTALLER (RECOMMENDED):
+     a. Download GAMGUI-<version>-Setup.exe and run it (needs admin rights).
+     b. It installs to C:\Program Files\GAMGUI, which only administrators can
+        change, creates Start-Menu and desktop shortcuts, and registers in
+        Add/Remove Programs. Launch it from the shortcut. Settings and logs
+        go to each person's own %LOCALAPPDATA%\GAMGUI.
+
+   PORTABLE:
      a. Download GAMGUI-<version>-Windows.zip and unzip it.
      b. Keep the whole GAMGUI\ folder together (GAMGUI.exe needs the _internal\
         folder next to it). Keep it in a folder only you can change,
-        such as C:\Users\<you>\GAMGUI\ - not a folder made at the top of
-        C: (like C:\GAM7), which every signed-in user can change.
+        such as C:\Users\<you>\GAMGUI\ - NOT a folder made at the top of
+        C: (like C:\GAM7) or a shared network folder, which other people
+        can change.
      c. Launch GAMGUI.exe. gam.exe is found automatically when GAM is installed
         normally (C:\Program Files\GAM7 with newer GAM
         installers - GAM issue #2091 - or C:\GAM7). If not, click "Locate gam.exe..." (top right); the
         choice is saved in gamgui.ini.
 
-   INSTALLER:
-     a. Download GAMGUI-<version>-Setup.exe and run it (needs admin rights).
-     b. It installs to Program Files, creates Start-Menu and desktop shortcuts,
-        and registers in Add/Remove Programs. Launch it from the shortcut.
+   WHY THE INSTALLER IS THE SAFER CHOICE
+     A program is only as safe as the folder it runs from. C:\Program Files
+     can be changed only by administrators. A folder made at the top of C:
+     (C:\GAM7, C:\Tools...) gives every signed-in user (Authenticated Users)
+     permission to change it, and a network share can be changed by anyone
+     who can write to the share.
+     GAMGUI runs GAM, and GAM signs in to Google as YOU - usually a super
+     administrator. Anyone who can change the folder can replace GAMGUI.exe
+     or gam.exe, or add a file the program loads at start (a portable copy
+     loads Python from its _internal\ folder). Nothing looks different; the
+     next time an administrator starts it, their code runs with that
+     administrator's Windows rights and Google sign-in. On a school computer
+     that can be any student or staff account, or a compromised one.
+     The installer also: keeps each person's settings and logs in their own
+     %LOCALAPPDATA%\GAMGUI; updates by re-running the new Setup.exe (checked
+     against the release's SHA-256, one administrator prompt); uninstalls
+     from Add/Remove Programs. Since 3.11 an elevated update starts only the
+     Program Files copy, never a portable one.
+     Portable is still fine in a folder only you can change (your profile, a
+     USB drive you keep).
+
+   THE FOLDER WARNING (3.13, Windows)
+     A moment after it starts, GAMGUI checks whether other people can change
+     the folder GAMGUI or GAM runs from (it only READS the permissions). If
+     they can, a window names the folder and the group and offers:
+       How to fix...        two ways: install with Setup.exe (for GAM: the
+                            GAM installer that uses Program Files), or keep
+                            the folder and secure it - five icacls commands
+                            for a Command Prompt opened with "Run as
+                            administrator" ("Copy the commands" button).
+       Remind me next time  closes the window.
+       Don't warn me about these folders
+                            accept the risk for these folders (remembered
+                            in gamgui.ini, folder_warning_ignore); a
+                            different folder still warns.
+     Help > Warn at startup about folders other people can change: on/off for
+     good (gamgui.ini folder_warning). Help > Check for folders other people
+     can change...: check any time. After securing a folder, anything that
+     writes into it (a portable copy's updater, scripts that save logs there)
+     needs "Run as administrator". The browser version shows a banner.
 
    Windows may warn about an unrecognized app because it is not code-signed;
    choose "More info -> Run anyway".
@@ -743,6 +787,29 @@
        starts; vault_lowercase_operators() adds a 'CHECK THE SEARCH WORDS'
        paragraph to the Start / Create question (quoted phrases ignored).
        Test: tests/test_v312_vault_matter.py.
+     - 3.13 FOLDER WARNING: folder_safety.py (the same file ships with
+       M365GUI and Chromebook Toggle) reads a folder's DACL as SDDL
+       (GetNamedSecurityInfoW, ctypes - not affected by PowerShell
+       Constrained Language Mode) and reports 'allow' entries that give a
+       group of other people (Everyone, Authenticated Users, Users,
+       INTERACTIVE, Domain Users, Guests...) a right that changes things
+       (write / add a file or folder, delete, delete-child, change
+       permissions, take ownership; read-and-run 0x1200a9 is fine; CREATOR
+       OWNER is ignored). Checked: the program's folder (inherit-only entries
+       too - they apply to the files inside), the program file, and every
+       folder above it below the drive root (only DELETE / DELETE_CHILD /
+       full control on the folder itself - renaming it lets someone put a
+       new folder in its place). 'secure' = the highest folder that needs
+       securing. secure_commands(): icacls /setowner Administrators,
+       /inheritance:r, /remove:g the groups found, /grant:r SYSTEM +
+       Administrators F, Users RX, then /reset everything inside (SIDs, so
+       any Windows language). Any error = no finding (never a false alarm,
+       never a crash). GamGui._check_folders_async (thread + after() poll),
+       _folder_window, _folder_fix_window, _folder_fix_text, settings
+       folder_warning / folder_warning_ignore ('%' doubled for configparser).
+       gam_web: /api/foldersafety + folderCheck() banner (localStorage
+       gamwebFolderIgnore). Tests: tests/test_v313_folder_safety.py (real
+       icacls on a test folder in the profile), test_v313_folder_warning.py.
      - 2.93 CALENDAR CSV COLUMN: idcol default 'calendarId' in the 3 Calendar
        bulk tasks (real 'gam user X print calendars' header checked 10-20:
        primaryEmail, calendarId, ... - no 'id'). Shared Drive bulk tasks keep

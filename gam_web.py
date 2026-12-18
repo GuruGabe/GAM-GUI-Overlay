@@ -72,6 +72,7 @@ except Exception:
 import GAMGUI as gg   # noqa: E402  (import after the tkinter stub above)
 import gam_catalog as gc  # noqa: E402  (docs links, time-zone helpers)
 import gam_workflows     # noqa: E402  (2.84: Drive sharing workflows, shared)
+import folder_safety     # noqa: E402  (3.13: folders other people can change)
 import re             # noqa: E402
 import hmac           # noqa: E402  (constant-time token comparison)
 import secrets        # noqa: E402  (cryptographically strong session token)
@@ -2160,11 +2161,32 @@ const TOKEN='__GAMWEB_TOKEN__';
 function hdrs(){return {'X-GAMWeb-Token':TOKEN};}
 async function getj(path){const r=await fetch(path,{headers:hdrs()});return r.json();}
 async function api(path,body){const h=hdrs();h['Content-Type']='application/json';const r=await fetch(path,{method:'POST',headers:h,body:JSON.stringify(body)});return r.json();}
+// 3.13: a banner when GAM Web or GAM runs from a folder other people who
+// sign in to this computer can change. "Do not warn me about these folders"
+// is remembered in this browser (a different folder still warns).
+async function folderCheck(){
+  let r;try{r=await getj('/api/foldersafety');}catch(e){return;}
+  if(!r.found||!r.found.length)return;
+  let quiet=[];try{quiet=JSON.parse(localStorage.getItem('gamwebFolderIgnore')||'[]');}catch(e){}
+  if(r.found.every(f=>quiet.includes(f.key)))return;
+  const b=document.createElement('div');b.className='gam bad';b.id='folderwarn';
+  b.innerHTML='<b>Other people who sign in to this computer can change the folder these programs run from.</b> '+
+    'Any of them could put their own program in its place, and it would run as you.<pre style="white-space:pre-wrap;margin:4px 0">'+esc(r.text)+'</pre>'+
+    '<button id="fwfix">How to fix</button> <button id="fwcopy">Copy the commands</button> <button id="fwquiet">Do not warn me about these folders</button> <button id="fwclose">Remind me next time</button>'+
+    '<pre id="fwtext" style="display:none;white-space:pre;overflow:auto;max-height:50vh"></pre>';
+  document.getElementById('gam').after(b);
+  document.getElementById('fwtext').textContent=r.fix;
+  document.getElementById('fwfix').onclick=()=>{const t=document.getElementById('fwtext');t.style.display=t.style.display==='none'?'block':'none';};
+  document.getElementById('fwcopy').onclick=async()=>{try{await navigator.clipboard.writeText(r.commands);alert('Copied. Paste into Command Prompt opened with Run as administrator.');}catch(e){alert('Copy failed - select the commands under How to fix and copy them.');}};
+  document.getElementById('fwquiet').onclick=()=>{for(const f of r.found)if(!quiet.includes(f.key))quiet.push(f.key);localStorage.setItem('gamwebFolderIgnore',JSON.stringify(quiet));b.remove();};
+  document.getElementById('fwclose').onclick=()=>b.remove();
+}
 async function boot(){
   const g=await getj('/api/gam');
   const el=document.getElementById('gam');
   if(g.gam){el.textContent='gam: '+g.gam;checkGamUpdate(false);} else {el.className='gam bad';el.textContent='gam not found on this machine - install/authorize GAM first.';}
   setupLink();checkSetup();   // 2.97
+  folderCheck();              // 3.13
   PT=await getj('/api/picktables');
   pkInit();
   const cats=await getj('/api/tasks');
@@ -3153,6 +3175,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._send(200, json.dumps(tasks_json()))
         elif path == "/api/gam":
             self._send(200, json.dumps({"gam": GAM}))
+        elif path == "/api/foldersafety":                      # 3.13
+            self._send(200, json.dumps(folder_safety_info()))
         elif path == "/api/gamupdate":                         # 2.88
             self._send(200, json.dumps(gam_update_info("refresh=1" in self.path)))
         elif path == "/api/setup":                             # 2.97
@@ -3369,6 +3393,44 @@ def _split(command):
     if s.lower().startswith("gam "):
         s = s[4:]
     return gg.win_split(s)
+
+
+def folder_safety_info():
+    # 3.13: GAM Web (this .py file) and GAM in a folder other people who sign
+    # in to this computer can change? Windows only; elsewhere nothing found.
+    targets = [("GAM Web", os.path.dirname(os.path.abspath(__file__)),
+                os.path.abspath(__file__))]
+    if GAM and os.path.isabs(GAM) and os.path.isfile(GAM):
+        targets.append(("GAM", os.path.dirname(GAM), GAM))
+    found = []
+    for label, folder, program in targets:
+        finding = folder_safety.check(label, folder, program)
+        if finding:
+            finding["key"] = folder_safety.key(finding["folder"])
+            found.append(finding)
+    if not found:
+        return {"found": []}
+    notes = {}
+    if any(f["label"] == "GAM" and os.path.basename(f["folder"]).lower() == "gam7"
+           for f in found):
+        notes["GAM"] = ("GAM's own Windows installer puts GAM in C:\\GAM7 today. The "
+                        "GAM team is moving it to C:\\Program Files\\GAM7 (GAM issue "
+                        "#2091); once that GAM version is out, updating GAM moves it "
+                        "there. Until then:")
+    hints = {"GAM Web": ("keep the GAMGUI source (gam_web.py and the files next to it) in "
+                         "a folder only you or administrators can change - for example "
+                         "a folder in your own profile.")}
+    if not notes:
+        hints["GAM"] = ("move GAM to a folder only administrators can change - for "
+                        "example C:\\Program Files\\GAM7.")
+    writes = ("Only administrators can change a secured folder. Anything that writes "
+              "into it then needs 'Run as administrator' (or a different folder): "
+              "scripts or reports that save files there, a gam.cfg / oauth2.txt kept "
+              "there (GAM's own default is the .gam folder in your profile).")
+    text = folder_safety.fix_text("GAM Web", found, hints, writes, notes,
+                                  "Reload this page to check again.")
+    return {"found": found, "text": folder_safety.describe(found), "fix": text,
+            "commands": folder_safety.all_commands(found)}
 
 
 def main():

@@ -56,7 +56,7 @@ import tkinter as tk           # The GUI toolkit that ships with Python
 from tkinter import ttk, messagebox, filedialog, scrolledtext, simpledialog
 
 APP_NAME = "GAMGUI"
-APP_VERSION = "3.12"
+APP_VERSION = "3.13"
 
 # GitHub repo that publishes GAMGUI releases, and the API endpoint used by the
 # built-in update check. The check only READS this public endpoint (no token).
@@ -154,8 +154,9 @@ def common_gam_locations():
 def find_gam(saved_path):
     # Search order (first hit wins):
     #   1. The path the user saved previously in gamgui.ini
-    #   2. gam.exe / gam sitting in the SAME folder as GAMGUI
-    #      (the recommended install: drop GAMGUI.exe into C:\GAM7)
+    #   2. gam.exe / gam sitting in the SAME folder as GAMGUI (an older,
+    #      portable setup - no longer recommended: 3.13 warns when that
+    #      folder can be changed by other people)
     #   3. Anywhere on the system PATH
     #   4. (2.86) GAM installed as a Python library with pip ('pip install
     #      gam7') for the Python running GAMGUI - its 'gam' command
@@ -434,6 +435,9 @@ import gam_config
 import gam_install
 # 2.97: the "Set up GAM" window - install GAM, create the project, authorize.
 import gam_setup
+# 3.13: is GAMGUI / GAM in a folder other people can change? (Windows; the
+# same file ships with M365GUI and Chromebook Toggle.)
+import folder_safety
 
 # Characters that make Windows Task Scheduler (which starts a .bat through
 # "cmd /c <path>") fail to launch a script saved in that folder: cmd strips
@@ -596,6 +600,23 @@ class GamGui(tk.Tk):
                 "gamgui", "show_whats_new", fallback=True)
         except ValueError:
             self.show_whats_new = True       # a hand-edited, unreadable value
+        # ---- folders other people can change (3.13, Windows) -----------------
+        # Gabe 12-10-2026: warn at startup when GAMGUI or GAM runs from a
+        # folder every signed-in user can change (like C:\GAM7), but let a
+        # person who accepts the risk turn it off: for good (Help menu) or
+        # just for the folders found (folder_warning_ignore, '|'-separated
+        # folder_safety.key values; a NEW folder warns again).
+        try:
+            self.folder_warning = self.config_parser.getboolean(
+                "gamgui", "folder_warning", fallback=True)
+        except ValueError:
+            self.folder_warning = True
+        try:
+            ignored = self.config_parser.get("gamgui", "folder_warning_ignore",
+                                             fallback="")
+        except (ValueError, configparser.Error):
+            ignored = ""
+        self.folder_ignore = [k for k in ignored.split("|") if k]
 
         # ---- session log ----------------------------------------------------
         os.makedirs(LOG_DIR, exist_ok=True)
@@ -662,6 +683,9 @@ class GamGui(tk.Tk):
         self.after(800, self._maybe_show_whats_new)
         # Which Google account GAM signs in as (shown in the top bar).
         self.after(300, self._refresh_gam_account)
+        # 3.13: a folder other people can change? (after the window is up)
+        if os.name == "nt" and self.folder_warning:
+            self.after(2500, lambda: self._check_folders_async(auto=True))
 
     # ---- layout -------------------------------------------------------------
     def _build_layout(self):
@@ -752,6 +776,19 @@ class GamGui(tk.Tk):
         help_menu.add_checkbutton(label="Show What's new after an update",
                                   variable=self.whats_new_var,
                                   command=self._toggle_whats_new)
+        # 3.13 (Windows): folders other people can change - check now, and
+        # the startup warning on / off.
+        if os.name == "nt":
+            help_menu.add_separator()
+            help_menu.add_command(
+                label="Check for folders other people can change...",
+                command=lambda: self._check_folders_async(auto=False))
+            self.folder_warning_var = tk.BooleanVar(value=self.folder_warning)
+            help_menu.add_checkbutton(
+                label="Warn at startup about folders other people can change",
+                variable=self.folder_warning_var,
+                command=self._toggle_folder_warning)
+            help_menu.add_separator()
         help_menu.add_command(label="About " + APP_NAME, command=self._show_about)
         menubar.add_cascade(label="Help", menu=help_menu)
         self.config(menu=menubar)
@@ -7282,6 +7319,210 @@ class GamGui(tk.Tk):
             self._log("Updated from " + last + " to " + APP_VERSION
                       + " - showing what's new.")
             self._show_whats_new(last)
+
+    # ---- folders other people can change (3.13) -------------------------------
+    def _folder_targets(self):
+        # (label, folder, program) for each program GAMGUI runs: itself (the
+        # .exe, or GAMGUI.py run from source) and GAM.
+        me = sys.executable if getattr(sys, "frozen", False) else os.path.abspath(__file__)
+        out = [("GAMGUI", app_dir(), me)]
+        gam = self.gam_path or ""
+        if gam and os.path.isabs(gam) and os.path.isfile(gam):
+            out.append(("GAM", os.path.dirname(gam), gam))
+        return out
+
+    def _check_folders_async(self, auto):
+        # Reads the folders' permissions on a background thread (a network
+        # folder can be slow) and hands the findings back to the UI thread.
+        if os.name != "nt":
+            return
+        targets = self._folder_targets()
+
+        # The worker only fills in 'result'; the UI thread looks for it every
+        # 200 ms (tkinter must never be called from the worker thread).
+        result = []
+
+        def work():
+            found = []
+            for label, folder, program in targets:
+                finding = folder_safety.check(label, folder, program)
+                if finding:
+                    found.append(finding)
+            result.append(found)
+
+        def wait(tries=0):
+            if result:
+                self._on_folder_check(result[0], targets, auto)
+            elif tries < 300:                     # give up after a minute
+                self.after(200, lambda: wait(tries + 1))
+        threading.Thread(target=work, daemon=True).start()
+        self.after(200, wait)
+
+    def _on_folder_check(self, found, targets, auto):
+        for f in found:
+            self._log("Folder check: " + f["label"] + " (" + (f["program"] or f["folder"])
+                      + ") can be changed by " + ", ".join(f["groups"])
+                      + " - found on " + f["where"])
+        if auto:
+            if not self.folder_warning:
+                return
+            shown = [f for f in found if folder_safety.key(f["folder"]) not in self.folder_ignore]
+            if shown:
+                self._folder_window(shown, auto=True)
+            return
+        if not found:
+            messagebox.showinfo(
+                APP_NAME + " - Folders",
+                "No problem found: only administrators (or you alone) can change "
+                "the folders these programs run from:\n\n"
+                + "\n".join("  " + label + ": " + program for label, _f, program in targets))
+            return
+        self._folder_window(found, auto=False)
+
+    def _folder_window(self, found, auto):
+        # The warning. auto=True (startup): Remind me next time / Don't warn
+        # me about these folders. auto=False (Help menu): Close, and "Warn me
+        # again" for folders the person chose not to be warned about.
+        palette = DARK_PALETTE if self.dark_mode else LIGHT_PALETTE
+        win = tk.Toplevel(self)
+        win.title(APP_NAME + " - A folder other people can change")
+        win.configure(bg=palette["bg"])
+        win.transient(self)
+        win.geometry("760x400")
+        box = scrolledtext.ScrolledText(win, wrap="word", width=90, height=16)
+        box.configure(bg=palette["entry_bg"], fg=palette["fg"],
+                      insertbackground=palette["fg"])
+        box.pack(fill="both", expand=True, padx=8, pady=(8, 4))
+        box.insert("1.0",
+                   "Other people who sign in to this computer can change the folder "
+                   "these programs run from:\n\n" + folder_safety.describe(found)
+                   + "\n\nAny of them could put their own program in its place. The "
+                   "next time you open it, their program would run as YOU - with "
+                   "your Google Workspace administrator sign-in.\n\nHow to fix... "
+                   "shows two ways: install " + APP_NAME + " with its Setup.exe "
+                   "(C:\\Program Files, which only administrators can change), or "
+                   "secure the folder yourself with a few commands.\n\nIf you accept "
+                   "the risk: 'Don't warn me about these folders' (a different folder "
+                   "still warns), or turn the warning off for good with Help > Warn at "
+                   "startup about folders other people can change.")
+        box.configure(state="disabled")
+        buttons = ttk.Frame(win)
+        buttons.pack(fill="x", padx=8, pady=(0, 8))
+        ttk.Button(buttons, text="How to fix...",
+                   command=lambda: self._folder_fix_window(found)).pack(side="left")
+        if auto:
+            def ignore():
+                for f in found:
+                    k = folder_safety.key(f["folder"])
+                    if k not in self.folder_ignore:
+                        self.folder_ignore.append(k)
+                self._save_folder_ignore()
+                win.destroy()
+            ttk.Button(buttons, text="Remind me next time",
+                       command=win.destroy).pack(side="right")
+            ttk.Button(buttons, text="Don't warn me about these folders",
+                       command=ignore).pack(side="right", padx=(0, 8))
+        else:
+            ttk.Button(buttons, text="Close", command=win.destroy).pack(side="right")
+            quiet = [f for f in found if folder_safety.key(f["folder"]) in self.folder_ignore]
+            if quiet or not self.folder_warning:
+                def again():
+                    keys = [folder_safety.key(f["folder"]) for f in found]
+                    self.folder_ignore = [k for k in self.folder_ignore if k not in keys]
+                    self._save_folder_ignore()
+                    if not self.folder_warning:
+                        self.folder_warning_var.set(True)
+                        self._toggle_folder_warning()
+                    win.destroy()
+                ttk.Button(buttons, text="Warn me about these at startup again",
+                           command=again).pack(side="right", padx=(0, 8))
+
+    def _folder_fix_text(self, found):
+        # folder_safety.fix_text with GAMGUI's own advice for each program.
+        hints, notes = {}, {}
+        if getattr(sys, "frozen", False) and not pip_installed():
+            reg = registry_exe_install()
+            location = (reg or {}).get("location", "")
+            if location and not _same_path(location, app_dir()):
+                hints["GAMGUI"] = ("GAMGUI is already installed in " + location
+                                   + " (Setup.exe). Use that copy (Start menu) and "
+                                   "delete this one: " + app_dir() + " - and any "
+                                   "shortcuts to it.")
+            else:
+                hints["GAMGUI"] = ("download GAMGUI-" + APP_VERSION + "-Setup.exe from "
+                                   "the Releases page (button below) and run it. It "
+                                   "installs GAMGUI in C:\\Program Files\\GAMGUI, which "
+                                   "only administrators can change, and later updates "
+                                   "go there too. Then delete this copy (" + app_dir()
+                                   + ") and any shortcuts to it.")
+                if _same_path(DATA_DIR, app_dir()):
+                    hints["GAMGUI"] += (" To keep your settings, copy gamgui.ini from "
+                                        "this folder to %LOCALAPPDATA%\\GAMGUI first.")
+        gam = [f for f in found if f["label"] == "GAM"]
+        if gam and os.path.basename(gam[0]["folder"]).lower() == "gam7":
+            notes["GAM"] = ("GAM's own Windows installer puts GAM in C:\\GAM7 today. "
+                            "The GAM team is moving it to C:\\Program Files\\GAM7 "
+                            "(GAM issue #2091); once that GAM version is out, updating "
+                            "GAM (Settings > Update GAM...) moves it there and this "
+                            "warning stops. Until then:")
+        elif gam:
+            hints["GAM"] = ("move GAM to a folder only administrators can change - for "
+                            "example C:\\Program Files\\GAM7 - and point GAMGUI at it "
+                            "with Settings > Locate gam...")
+        writes = ("Only administrators can change a secured folder. Anything that "
+                  "writes into it then needs 'Run as administrator' (or a different "
+                  "folder):\n"
+                  "  - the in-app updater of a portable GAMGUI copy kept there;\n"
+                  "  - scripts or scheduled reports that save logs or files there;\n"
+                  "  - a gam.cfg / oauth2.txt kept there (GAM's own default is the\n"
+                  "    .gam folder in your profile, which is not affected).\n"
+                  "A portable GAMGUI keeps its settings next to it; once it cannot\n"
+                  "write there, it keeps them in %LOCALAPPDATA%\\GAMGUI instead - copy\n"
+                  "gamgui.ini there first to keep them.")
+        closing = ("Check again any time: Help > Check for folders other people can "
+                   "change... If you accept the risk, turn the startup warning off "
+                   "there too.")
+        return folder_safety.fix_text(APP_NAME, found, hints, writes, notes, closing)
+
+    def _folder_fix_window(self, found):
+        palette = DARK_PALETTE if self.dark_mode else LIGHT_PALETTE
+        win = tk.Toplevel(self)
+        win.title(APP_NAME + " - How to fix a folder other people can change")
+        win.configure(bg=palette["bg"])
+        win.transient(self)
+        win.geometry("900x600")
+        box = scrolledtext.ScrolledText(win, wrap="none", width=110, height=32,
+                                        font=("Consolas", 10))
+        box.configure(bg=palette["entry_bg"], fg=palette["fg"],
+                      insertbackground=palette["fg"])
+        box.pack(fill="both", expand=True, padx=8, pady=(8, 4))
+        box.insert("1.0", self._folder_fix_text(found))
+        box.configure(state="disabled")
+        buttons = ttk.Frame(win)
+        buttons.pack(fill="x", padx=8, pady=(0, 8))
+
+        def copy():
+            self.clipboard_clear()
+            self.clipboard_append(folder_safety.all_commands(found))
+            messagebox.showinfo(APP_NAME, "The commands are on the clipboard. Paste "
+                                "them into Command Prompt opened with 'Run as "
+                                "administrator'.", parent=win)
+        ttk.Button(buttons, text="Copy the commands", command=copy).pack(side="left")
+        ttk.Button(buttons, text="Releases page (Setup.exe)",
+                   command=lambda: webbrowser.open(UPDATE_RELEASES_URL)).pack(
+                       side="left", padx=(8, 0))
+        ttk.Button(buttons, text="Close", command=win.destroy).pack(side="right")
+
+    def _save_folder_ignore(self):
+        # '%' doubled: gamgui.ini is read with interpolation, where a single
+        # '%' in a folder name would make the whole file unreadable.
+        self._save_setting("folder_warning_ignore",
+                           "|".join(self.folder_ignore).replace("%", "%%"))
+
+    def _toggle_folder_warning(self):
+        # Help > Warn at startup about folders other people can change.
+        self.folder_warning = bool(self.folder_warning_var.get())
+        self._save_setting("folder_warning", "true" if self.folder_warning else "false")
 
     def _toggle_whats_new(self):
         # Saves the "Show What's new after an update" choice to gamgui.ini.

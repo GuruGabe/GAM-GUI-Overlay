@@ -661,6 +661,12 @@
   "gam.exe not found" at the top
       The engine is not installed/located. Contact IT.
 
+  A window says "A folder other people can change"
+      GAMGUI (or the GAM engine) is in a folder that other people who sign
+      in to this computer could change - they could swap in a program of
+      their own. Tell IT; "How to fix..." in that window shows them what to
+      do. "Remind me next time" closes it for now.
+
   The output shows red-looking errors or an exit code that is not 0
       Copy everything in the output box and send it to IT. The exact text
       is what they need.

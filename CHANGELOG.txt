@@ -1,6 +1,30 @@
 ================================================================================
   CHANGELOG - GAMGUI
 ================================================================================
+12-17-2026  v3.13 A WARNING WHEN GAMGUI OR GAM RUNS FROM A FOLDER OTHERS CAN CHANGE.
+                  - Windows: a moment after GAMGUI starts, it checks whether
+                    other people who sign in to the computer (Everyone,
+                    Authenticated Users, Users, Domain Users...) can change
+                    the folder GAMGUI or GAM runs from - for example C:\GAM7,
+                    which every signed-in user can change. Anyone who can
+                    could swap in their own program, which would then run
+                    with your Google administrator sign-in. GAMGUI only
+                    reads the permissions; it never changes them.
+                  - The window names the folder and the group. How to fix...
+                    shows two ways: install with Setup.exe (Program Files),
+                    or secure the folder with five icacls commands (Copy the
+                    commands button; Command Prompt as administrator).
+                  - Remind me next time; Don't warn me about these folders (a
+                    different folder still warns); Help > Warn at startup
+                    about folders other people can change (off / on for
+                    good); Help > Check for folders other people can
+                    change... (any time). The browser version shows a
+                    banner.
+                  - README: Setup.exe is now the recommended Windows
+                    download, with a section on why (Gabe 12-10).
+                  - Tests: tests/test_v313_folder_safety.py (40 checks, real
+                    permissions on a test folder) and
+                    tests/test_v313_folder_warning.py.
 12-14-2026  v3.12 VAULT: GUIDED 'CREATE A MATTER'; SEARCH OPERATORS IN CAPITALS.
                   - Vault > Matters > 'Create a matter - searches, holds and
                     exports (workflow)' (Gabe): like Public Information
