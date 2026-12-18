@@ -1,6 +1,17 @@
 ================================================================================
   CHANGELOG - GAMGUI
 ================================================================================
+12-18-2026  v3.15 SUSPEND / UNSUSPEND USER CAN ALSO MOVE THE ACCOUNT TO AN OU.
+                  - Users > Suspend / unsuspend user (and the same task in
+                    Common Tasks) has a new optional box, "Also move to OU",
+                    with a Browse OUs... button (Gabe). Filled in, the
+                    account is suspended (or unsuspended) and moved in one
+                    step - for example into an OU for suspended accounts.
+                    Left blank, nothing changes from before.
+                  - The two bulk tasks, "BULK: suspend users" and "BULK:
+                    unsuspend users", have the same optional box: every
+                    account in the chosen set is moved too (Gabe).
+                  - Test: tests/test_v315_suspend_ou.py.
 12-18-2026  v3.14 GAM 7.56.03 - 7.57.00: GEMINI IN WORKSPACE APPS IN VAULT; 3072-BIT KEYS.
                   - Vault: the new data type "Gemini in Workspace apps"
                     (Gemini in Gmail, Docs and the other Workspace apps;

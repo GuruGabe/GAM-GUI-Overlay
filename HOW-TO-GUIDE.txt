@@ -259,9 +259,13 @@
     optionally email it to them). Click Run.
 
   SUSPEND (LOCK) OR UNSUSPEND AN ACCOUNT
-    Users > Suspend / unsuspend user. Enter the email, pick "on" to lock
-    or "off" to unlock. Suspending keeps all their data; it just blocks
-    sign-in.
+    Users > Suspend / unsuspend user. Enter the email, then under "What
+    to do" pick Suspend (lock) or Unsuspend (unlock). Suspending keeps all
+    their data; it just blocks sign-in. To move the account to another OU
+    at the same time - for example an OU for suspended accounts - fill in
+    "Also move to OU" (Browse OUs... lists them). Leave it blank to keep
+    the account where it is. "BULK: suspend users" and "BULK: unsuspend
+    users" have the same box for a whole OU, group or CSV of people.
 
   SET AN OUT-OF-OFFICE / VACATION REPLY FOR SOMEONE
     Gmail > Set vacation responder. Enter the mailbox, a subject, and a

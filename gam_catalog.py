@@ -2794,12 +2794,19 @@ TASKS = {
     "Suspending blocks sign-in but keeps all data and licenses. "
     "Unsuspending restores access. (2.81: the choices say what they do - "
     "GAM's own words are 'suspended on' = suspend, 'suspended off' = "
-    "unsuspend.)",
-    "update user {email} suspended {state}",
+    "unsuspend.) 3.15: fill in 'Also move to OU' to move the account in the "
+    "same step - for example to an OU for suspended accounts when "
+    "suspending, or back to their usual OU when unsuspending. Leave it "
+    "blank to keep the account where it is.",
+    "update user {email} suspended {state} [org {ou}]",
     [F("User email", "email"),
      F("What to do", "state", default="Suspend (block sign-in; data and license kept)",
        valuemap={"Suspend (block sign-in; data and license kept)": "on",
                  "Unsuspend (let them sign in again)": "off"}),
+     # 3.15 (Gabe 12-18-2026): optional move in the same 'update user'
+     # (GAM's 'org' keyword, as in 'Move user to OU'). The label says OU,
+     # so the box gets the Browse OUs... button.
+     F("Also move to OU (optional) e.g. /Suspended", "ou", False),
      _rm_contacts_box(),                # 3.02: only when suspending
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)]),
   T("Move user to OU",
@@ -2892,12 +2899,19 @@ TASKS = {
     "Suspending blocks sign-in but keeps all data and licenses. "
     "Unsuspending restores access. (2.81: the choices say what they do - "
     "GAM's own words are 'suspended on' = suspend, 'suspended off' = "
-    "unsuspend.)",
-    "update user {email} suspended {state}",
+    "unsuspend.) 3.15: fill in 'Also move to OU' to move the account in the "
+    "same step - for example to an OU for suspended accounts when "
+    "suspending, or back to their usual OU when unsuspending. Leave it "
+    "blank to keep the account where it is.",
+    "update user {email} suspended {state} [org {ou}]",
     [F("User email", "email"),
      F("What to do", "state", default="Suspend (block sign-in; data and license kept)",
        valuemap={"Suspend (block sign-in; data and license kept)": "on",
                  "Unsuspend (let them sign in again)": "off"}),
+     # 3.15 (Gabe 12-18-2026): optional move in the same 'update user'
+     # (GAM's 'org' keyword, as in 'Move user to OU'). The label says OU,
+     # so the box gets the Browse OUs... button.
+     F("Also move to OU (optional) e.g. /Suspended", "ou", False),
      _rm_contacts_box(),                # 3.02: only when suspending
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)]),
   T("Move user to OU",
@@ -3107,9 +3121,13 @@ TASKS = {
   T("BULK: suspend users (by OU / group / query / CSV) (DESTRUCTIVE)",
     "Suspends MANY accounts at once - a fast offboarding / lockout step (e.g. "
     "suspend a whole graduating class OU). Suspended users cannot sign in but "
-    "their data is kept. Pick the target set with the scope dropdown.",
-    "update users {userscope:usertype:userval} suspended on",
+    "their data is kept. Pick the target set with the scope dropdown. "
+    "3.15: fill in 'Also move to OU' to move them all in the same step "
+    "(e.g. to an OU for suspended accounts); blank keeps them where they are.",
+    "update users {userscope:usertype:userval} suspended on [org {moveou}]",
     [*_user_scope(),
+     # 3.15 (Gabe 12-18-2026): optional move in the same 'update users'.
+     F("Also move to OU (optional) e.g. /Suspended", "moveou", False),
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)],
     destructive=True),
   T("BULK: archive users (by OU / group / query / CSV) (DESTRUCTIVE)",
@@ -3129,9 +3147,13 @@ TASKS = {
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)]),
   T("BULK: unsuspend users (by OU / group / query / CSV)",
     "Re-enables MANY suspended accounts at once (e.g. the returning students in "
-    "an OU). Pick the target set with the scope dropdown.",
-    "update users {userscope:usertype:userval} suspended off",
+    "an OU). Pick the target set with the scope dropdown. 3.15: fill in "
+    "'Also move to OU' to move them all in the same step (e.g. back to their "
+    "usual OU); blank keeps them where they are.",
+    "update users {userscope:usertype:userval} suspended off [org {moveou}]",
     [*_user_scope(),
+     # 3.15 (Gabe 12-18-2026): optional move in the same 'update users'.
+     F("Also move to OU (optional) e.g. /Suspended", "moveou", False),
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)]),
   T("BULK: move users to an OU (by OU / group / query / CSV)",
     "Moves MANY users into a different OU at once - e.g. promoting a grade of "

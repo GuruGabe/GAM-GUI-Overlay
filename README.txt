@@ -820,6 +820,14 @@
        GAM_VERSION_NEEDS. GAM_ERROR_HELP: 'YubiKey - Is YubiKey inserted?'
        (GAM 7.56.04 yubikey.py, YUBIKEY_NOT_FOUND_RC). Test:
        tests/test_v314_gam757.py.
+     - 3.15 SUSPEND + MOVE: 'Suspend / unsuspend user' (Users + Common
+       Tasks) template 'update user {email} suspended {state} [org {ou}]';
+       optional box key 'ou', label 'Also move to OU (optional) ...' ->
+       ou_picker_mode 'ou' (Browse OUs...). GAM's update user takes
+       suspended and org together. rmcontacts logic unchanged (keys on
+       'suspended {state}'). BULK suspend / unsuspend users: '[org
+       {moveou}]' (key moveou - the scope fields are usertype / userval).
+       Test: tests/test_v315_suspend_ou.py.
      - 2.93 CALENDAR CSV COLUMN: idcol default 'calendarId' in the 3 Calendar
        bulk tasks (real 'gam user X print calendars' header checked 10-20:
        primaryEmail, calendarId, ... - no 'id'). Shared Drive bulk tasks keep
