@@ -8,6 +8,11 @@ GAMGUI turns common GAM tasks into simple fill-in-the-blank forms, shows you the
 exact command it will run **before** it runs, and prints the results in the
 window. You get GAM's power without memorizing any commands.
 
+> [!NOTE]
+> An experimental Kotlin-native Android app is taking shape in [`android/`](android/README.md).
+> It currently reads Workspace users and organizational units through the Admin SDK; it does
+> not run GAM7 and does not yet have full GAMGUI feature parity.
+
 ![License](https://img.shields.io/badge/license-Apache--2.0-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20source%3A%20macOS%2FLinux-informational)
 ![Python](https://img.shields.io/badge/python-3.10%2B-green)
