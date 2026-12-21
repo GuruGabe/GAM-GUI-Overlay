@@ -56,7 +56,7 @@ import tkinter as tk           # The GUI toolkit that ships with Python
 from tkinter import ttk, messagebox, filedialog, scrolledtext, simpledialog
 
 APP_NAME = "GAMGUI"
-APP_VERSION = "3.15"
+APP_VERSION = "3.16"
 
 # GitHub repo that publishes GAMGUI releases, and the API endpoint used by the
 # built-in update check. The check only READS this public endpoint (no token).
@@ -421,6 +421,7 @@ from gam_catalog import (
     compromised_step_state, mailbox_audit_checks,
     classof_templates, classof_main_and_variants, classof_discover,
     classof_grade_map, classof_plan,
+    EMAIL_NO_QUOTES,                 # 3.16: what an email address looks like
 )
 # The Report builder's catalog and .bat generator (Reports menu).
 import gam_reports
@@ -3154,7 +3155,7 @@ class GamGui(tk.Tk):
         # task reading serial numbers from a Google Sheet opens it as this
         # account unless the form names another (gam_catalog.cros_file_selector).
         account = getattr(self, "_gam_account", "") or ""
-        if re.fullmatch(r"[^@\s]+@[^@\s]+", account):
+        if re.fullmatch(r"^[^@\s]+@[^@\s]+$", account):
             out[GAM_ADMIN_KEY] = account
         return out
 
@@ -6328,12 +6329,11 @@ class GamGui(tk.Tk):
             return
         admin = self._setup_admin_var.get().strip()
         user = self._setup_user_var.get().strip()
-        email = re.compile(r"^[^@\s'\"]+@[^@\s'\"]+\.[^@\s'\"]+$")
-        if admin and not email.match(admin):
+        if admin and not EMAIL_NO_QUOTES.fullmatch(admin):
             messagebox.showerror(APP_NAME, "The admin email does not look like an email "
                                  "address.", parent=parent)
             return
-        if step == "serviceaccount" and not email.match(user):
+        if step == "serviceaccount" and not EMAIL_NO_QUOTES.fullmatch(user):
             messagebox.showerror(APP_NAME, "Type a REGULAR (non-admin) user's email address "
                                  "- GAM checks its access to that user's data.", parent=parent)
             return

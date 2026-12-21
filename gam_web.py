@@ -38,7 +38,6 @@ import datetime
 import threading
 import subprocess
 import http.server
-import re
 
 # --- Import GAMGUI for its DATA and LOGIC only (never opens a window) --------
 # GAMGUI is a tkinter app; on a headless server tkinter may not be installed.
@@ -117,7 +116,26 @@ def host_allowed(host_header):
     if host in ("127.0.0.1", "localhost", "[::1]") or host in _EXTRA_HOSTS:
         return True
     # Google Cloud Shell Web Preview hostnames.
-    return host.endswith(".cloudshell.dev") or host.endswith("-dot-devshell.appspot.com")
+    if host.endswith(".cloudshell.dev"):
+        return True
+    # The older form, 8080-dot-1234567-dot-devshell.appspot.com: exactly ONE
+    # name in front of appspot.com, ending in -dot-devshell (3.16).
+    name, _, domain = host.partition(".")
+    return domain == "appspot.com" and name.endswith("-dot-devshell")
+
+
+def clean_argv(value):
+    # 3.16: the arguments of a command sent by the page -> a list of texts.
+    # They only ever become ARGUMENTS of gam: the program is always GAM itself
+    # and no shell is involved, so spaces, quotes and signs like * or & are
+    # ordinary text (an OU "/High School" needs them). What is refused is
+    # anything that is not a list of texts, or holds a NUL character, which
+    # no program can be given.
+    if not isinstance(value, list) or not all(isinstance(a, str) for a in value):
+        raise ValueError("The command must be a list of texts.")
+    if any("\0" in a for a in value):
+        raise ValueError("The command contains a character that is not allowed.")
+    return list(value)
 
 
 def _resolve_gam():
@@ -367,7 +385,7 @@ def _list_once(kind, argv, parser, ok_codes, timeout, key, refresh):
         if cached is not None:
             return {"rows": cached}
     try:
-        proc = subprocess.run([GAM] + argv, capture_output=True, text=True,
+        proc = subprocess.run([GAM, *argv], capture_output=True, text=True,
                               encoding="utf-8", errors="replace",
                               timeout=timeout)
     except Exception as exc:
@@ -389,7 +407,7 @@ def _list_once(kind, argv, parser, ok_codes, timeout, key, refresh):
 # the page); "only collect the evidence" changes nothing. Evidence goes to
 # a timestamped folder under GAMWEB_EVIDENCE_DIR (default: GAMGUI's Logs).
 COMPROMISED_JOBS = {}
-_EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+_EMAIL = gc.EMAIL_SHAPE                     # one definition for all (3.16)
 
 
 def compromised_start(data):
@@ -453,7 +471,7 @@ def _compromised_worker(job):
             # for a very long time), like the desktop app.
             limit = 600 if argv[0] == "report" else None
             try:
-                proc = subprocess.run([GAM] + full, capture_output=True, text=True,
+                proc = subprocess.run([GAM, *full], capture_output=True, text=True,
                                       encoding="utf-8", errors="replace", timeout=limit)
                 rc, out = proc.returncode, (proc.stdout or "") + (proc.stderr or "")
             except subprocess.TimeoutExpired:
@@ -511,7 +529,7 @@ INCIDENT_JOBS = {}
 def _gam_stream(argv, out):
     # Run one gam command, appending its output lines to the job log; return rc.
     out("\n> gam " + " ".join(argv) + "\n")
-    proc = subprocess.Popen([GAM] + argv, stdout=subprocess.PIPE,
+    proc = subprocess.Popen([GAM, *argv], stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True,
                             encoding="utf-8", errors="replace")
     for line in proc.stdout:
@@ -816,7 +834,7 @@ def mailbox_audit(data):
     for label, argv in gc.mailbox_audit_checks(email):
         parts.append("\n----- %s -----\n> gam %s\n" % (label, " ".join(argv)))
         try:
-            proc = subprocess.run([GAM] + argv, capture_output=True, text=True,
+            proc = subprocess.run([GAM, *argv], capture_output=True, text=True,
                                   encoding="utf-8", errors="replace", timeout=300)
             parts.append((proc.stdout or "") + (proc.stderr or ""))
         except subprocess.TimeoutExpired:
@@ -849,7 +867,7 @@ def _start_gam(argv):
     # program that starts a second process, and killing only the first one
     # leaves the second running (and holding the output open). On Linux /
     # macOS it gets its own process group; on Windows taskkill /T is used.
-    return subprocess.Popen([GAM] + argv, stdout=subprocess.PIPE,
+    return subprocess.Popen([GAM, *argv], stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                             errors="replace", start_new_session=(os.name != "nt"))
 
@@ -1272,7 +1290,7 @@ def _read_gam(argv, timeout):
     # A read-only gam run -> (exit code, stdout, stderr); (-1, "", why) when
     # it could not run or took too long.
     try:
-        proc = subprocess.run([GAM] + argv, capture_output=True, text=True,
+        proc = subprocess.run([GAM, *argv], capture_output=True, text=True,
                               encoding="utf-8", errors="replace", timeout=timeout)
     except Exception as exc:
         return -1, "", str(exc)
@@ -1930,7 +1948,7 @@ def _gam_moved(out):
 # person in a terminal and a browser, so a web page cannot run them: the page
 # shows each command to paste into a terminal on THIS server (in Cloud Shell,
 # its own terminal tab). Nothing here signs anyone in.
-SETUP_EMAIL = re.compile(r"^[^@\s'\"]+@[^@\s'\"]+\.[^@\s'\"]+$")
+SETUP_EMAIL = gc.EMAIL_NO_QUOTES
 
 
 def _cfg_dir():
@@ -1984,7 +2002,7 @@ def setup_commands(data):
     admin = (data.get("admin") or "").strip()
     user = (data.get("user") or "").strip()
     for label, value in (("Admin", admin), ("Regular user", user)):
-        if value and not SETUP_EMAIL.match(value):
+        if value and not SETUP_EMAIL.fullmatch(value):
             return {"error": label + " email does not look like an email address."}
     if user and admin and user.lower() == admin.lower():
         return {"error": "Use a REGULAR user (not the admin) to check the service account."}
@@ -3310,14 +3328,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     {"output": "gam was not found on this machine.", "code": 1}))
                 return
             try:
-                # Do not execute free-form command text from the request body.
-                # Only allow structured argv input and validate each argument.
-                argv = _validate_gam_argv(list(data.get("argv") or []))
-            except Exception as exc:
-                self._send(200, json.dumps({"output": str(exc), "code": 1}))
-                return
-            try:
-                proc = subprocess.run([GAM] + argv, capture_output=True,
+                if "command" in data:                  # custom command
+                    argv = clean_argv(_split(str(data["command"])))
+                else:
+                    argv = clean_argv(data.get("argv") or [])
+                proc = subprocess.run([GAM, *argv], capture_output=True,
                                       text=True, encoding="utf-8",
                                       errors="replace", timeout=1800)
                 result = {"output": (proc.stdout or "") + (proc.stderr or ""),
@@ -3389,29 +3404,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._send(200, json.dumps(incident_confirm(data)))
         else:
             self._send(404, "{}")
-
-
-_SAFE_ARG_RE = re.compile(r"^[A-Za-z0-9._:@%+=,/\-]+$")
-
-
-def _validate_gam_argv(argv):
-    if not isinstance(argv, list):
-        raise ValueError("argv must be a list")
-    if len(argv) > 256:
-        raise ValueError("too many arguments")
-    out = []
-    for a in argv:
-        if not isinstance(a, str):
-            raise ValueError("all argv entries must be strings")
-        s = a.strip()
-        if not s:
-            raise ValueError("empty argument is not allowed")
-        if len(s) > 512:
-            raise ValueError("argument too long")
-        if not _SAFE_ARG_RE.match(s):
-            raise ValueError(f"unsafe argument: {s}")
-        out.append(s)
-    return out
 
 
 def _split(command):

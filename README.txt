@@ -828,6 +828,14 @@
        'suspended {state}'). BULK suspend / unsuspend users: '[org
        {moveou}]' (key moveou - the scope fields are usertype / userval).
        Test: tests/test_v315_suspend_ou.py.
+     - 3.16 FILE VERSION: 'Download a file' template '... get drivefile
+       {fileid} [revision {revision}]'. old_revision_warning (called by
+       known_gam_bug, so desktop + browser + bulk + typed commands) warns
+       when GAM is older than GAM_REVISION_FIXED (7.57.01) or unknown: it
+       saved the CURRENT version of a Google Doc / Sheet / Slides (GAM pull
+       request 2155). Not a GAM_VERSION_NEEDS rule - that message says GAM
+       stops with 'Invalid argument', and here it does not. Test:
+       tests/test_v316_file_version.py.
      - 2.93 CALENDAR CSV COLUMN: idcol default 'calendarId' in the 3 Calendar
        bulk tasks (real 'gam user X print calendars' header checked 10-20:
        primaryEmail, calendarId, ... - no 'id'). Shared Drive bulk tasks keep

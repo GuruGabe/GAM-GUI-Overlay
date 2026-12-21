@@ -2648,7 +2648,7 @@ def cros_file_selector(ctype, value, values):
         return [], ("The Sheet's address does not say which tab (gid=...). Open the "
                     "tab with the serial numbers, then copy the address again.")
     owner = (values.get("crosowner") or "").strip() or (values.get(GAM_ADMIN_KEY) or "").strip()
-    if not re.fullmatch(r"[^@\s]+@[^@\s]+", owner):
+    if not re.fullmatch(r"^[^@\s]+@[^@\s]+$", owner):
         return [], ("Type the account that can open the Sheet in 'Account that can "
                     "open the Sheet' (GAMGUI does not know yet which account GAM "
                     "signs in as).")
@@ -5672,9 +5672,17 @@ TASKS = {
        rawappend=True)]),
   T("Download a file",
     "Downloads a Drive file to disk. By default it lands in the current "
-    "folder; add  targetfolder C:\\path  in the advanced box to choose where.",
-    "user {email} get drivefile {fileid}",
+    "folder; add  targetfolder C:\\path  in the advanced box to choose where. "
+    "3.16: to get an OLDER version, put its revision ID in 'Which version' - "
+    "'List a file's revisions' shows the IDs and dates. This works for Google "
+    "Docs, Google Sheets and ordinary files (PDF, Word...); Google does not "
+    "offer it for Slides or Drawings. Google files are saved in Open Office "
+    "format unless you add a format in the advanced box, e.g.  format docx",
+    "user {email} get drivefile {fileid} [revision {revision}]",
     [F("File owner", "email"), F("File ID", "fileid"),
+     # 3.16 (Gabe 12-21-2026): GAM's 'revision <ID>'. See
+     # old_revision_warning for GAM versions before 7.57.01.
+     F("Which version (revision ID; blank = the current version)", "revision", False),
      F("Extra arguments (advanced, e.g. targetfolder C:\\path)", "extra", False, rawappend=True)]),
   T("Delete a file/folder (DESTRUCTIVE)",
     "Sends a file/folder to the owner's Drive trash (recoverable). Add  purge  "
@@ -9819,7 +9827,13 @@ NEWADMIN_PRIVS = {
     "All privileges (whole organization only)": "all",
     "Only the privileges I pick": "list",
 }
-_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+# "Looks like an email address": something, @, and a domain with a dot in it.
+# 3.16: the parts of the domain may not contain dots themselves. That refuses
+# "a@b..com", and the check stays fast on any text; before, a very long text
+# of dots could keep it busy for a long time (GitHub code scanning).
+EMAIL_SHAPE = re.compile(r"^[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+$")
+# The same without quotes - for commands that are pasted into a terminal.
+EMAIL_NO_QUOTES = re.compile(r"^[^@\s'\"]+@[^@\s'\".]+(?:\.[^@\s'\".]+)+$")
 
 
 def new_admin_plan(v, super_roles=("_SEED_ADMIN_ROLE",), tz=None,
@@ -9838,7 +9852,7 @@ def new_admin_plan(v, super_roles=("_SEED_ADMIN_ROLE",), tz=None,
     # Returns {"email", "steps": [(label, argv, kind)], "super", "roles",
     # "where", "expires"}; raises ValueError with a plain message.
     email = (v.get("email") or "").strip()
-    if not _EMAIL_RE.match(email):
+    if not EMAIL_SHAPE.fullmatch(email):
         raise ValueError("Enter the administrator's full email address.")
     steps = []
     create = (v.get("create") or "") == "yes"
@@ -9862,7 +9876,7 @@ def new_admin_plan(v, super_roles=("_SEED_ADMIN_ROLE",), tz=None,
             argv += ["ou", account_ou]
         notify = (v.get("notify") or "").strip()
         if notify:
-            if not _EMAIL_RE.match(notify):
+            if not EMAIL_SHAPE.fullmatch(notify):
                 raise ValueError("'Email the sign-in details to' must be an "
                                  "email address.")
             argv += ["notify", notify]
@@ -11791,9 +11805,14 @@ def mail_froms_report(rows):
         raw = (row.get("From") or "").strip()
         if not raw:
             continue
-        found = re.search(r"<([^<>@\s]+@[^<>\s]+)>", raw) or \
-            re.search(r"([^\s<>\"']+@[^\s<>\"']+)", raw)
-        address = (found.group(1) if found else raw).strip().lower()
+        found = re.search(r"<([^<>@\s]+@[^<>\s]+)>", raw)
+        if found:
+            address = found.group(1).lower()
+        else:
+            # The first word with an @ inside it (3.16: word by word, which
+            # stays fast on a very long From line).
+            address = next((w for w in re.split(r"[\s<>\"']", raw) if "@" in w[1:-1]),
+                           raw).strip().lower()
         counts[address] = counts.get(address, 0) + 1
         if address not in names:
             name = raw.split("<", 1)[0].strip().strip('"').strip() if "<" in raw else ""
@@ -12117,7 +12136,7 @@ def last_group_mail_steps(values, folder, stamp):
     if source == "list":
         groups = [g.strip().lower() for g in re.split(r"[,;\s]+", values.get("groups") or "")
                   if g.strip()]
-        bad = [g for g in groups if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", g)]
+        bad = [g for g in groups if not EMAIL_SHAPE.fullmatch(g)]
         if bad:
             raise ValueError("Not a group email address: " + ", ".join(bad))
         if not groups:
@@ -12224,7 +12243,7 @@ def event_attendees_steps(values, folder, stamp):
     domains = parse_domain_list(values["domains"]) if (values.get("domains") or "").strip() \
         else []
     emails = _address_list(values.get("emails"))
-    bad = [e for e in emails if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", e)]
+    bad = [e for e in emails if not EMAIL_SHAPE.fullmatch(e)]
     if bad:
         raise ValueError("Not an email address: " + ", ".join(bad))
     files = {"raw": os.path.join(folder, "Event-Attendees-raw-%s.csv" % stamp),
@@ -15278,6 +15297,32 @@ def key_upload_warning(argv, gam_version=""):
     return ""
 
 
+# The GAM version that really downloads the revision asked for.
+GAM_REVISION_FIXED = (7, 57, 1)
+
+
+def old_revision_warning(argv, gam_version=""):
+    # 3.16: a warning for 'get drivefile <file> revision <ID>' with a GAM
+    # before 7.57.01, or "". That GAM asks Google in a way Google ignores, so
+    # for a Google Doc / Sheet / Slides it saves the CURRENT version and
+    # reports success (GAM pull request 2155). Not in GAM_VERSION_NEEDS: its
+    # message says GAM would stop with an error, and here it does not.
+    # gam_version unknown = warn, to be safe.
+    have = version_tuple(gam_version)
+    if have and have >= GAM_REVISION_FIXED:
+        return ""
+    words = _gam_words(argv)
+    for i in range(len(words) - 1):
+        # words[i + 2] is the file itself, so 'revision' can only come after.
+        if words[i] == "get" and words[i + 1] == "drivefile" and "revision" in words[i + 3:]:
+            return ("WARNING - GAM bug before 7.57.01: for a Google Doc, Sheet or "
+                    "Slides file, GAM ignores the version you asked for and saves "
+                    "the CURRENT one, without an error. Update GAM to 7.57.01 or "
+                    "newer first. (Ordinary files such as PDF or Word are not "
+                    "affected.)")
+    return ""
+
+
 def known_gam_bug(argv, gam_version=""):
     # A warning for a typed command that hits a KNOWN GAM bug in the GAM
     # that will run it, or "". gam_version: the installed GAM's version
@@ -15288,7 +15333,8 @@ def known_gam_bug(argv, gam_version=""):
     # GAM printed "Not Deleted: Use the doit argument".
     have = version_tuple(gam_version)
     if have and have >= (7, 48, 21):
-        return key_upload_warning(argv, gam_version) or broad_target_warning(argv, gam_version)
+        return (key_upload_warning(argv, gam_version) or broad_target_warning(argv, gam_version)
+                or old_revision_warning(argv, gam_version))
     words = [str(a).lower().replace("_", "") for a in argv]
     for i in range(len(words) - 1):
         if words[i] == "purge" and words[i + 1] in ("events", "event") \
@@ -15297,7 +15343,8 @@ def known_gam_bug(argv, gam_version=""):
                     "'purge events' without doit STILL permanently deletes "
                     "the matched events, even though GAM says 'Not Deleted'. "
                     "It is not a preview. Update GAM to 7.48.21 or newer.")
-    return key_upload_warning(argv, gam_version) or broad_target_warning(argv, gam_version)
+    return (key_upload_warning(argv, gam_version) or broad_target_warning(argv, gam_version)
+            or old_revision_warning(argv, gam_version))
 
 
 def command_kind_text(kind, words):

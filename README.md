@@ -13,6 +13,9 @@ window. You get GAM's power without memorizing any commands.
 ![Python](https://img.shields.io/badge/python-3.10%2B-green)
 ![Dependencies](https://img.shields.io/badge/dependencies-none%20(standard%20library)-brightgreen)
 
+**Manual:** [read it online](https://github.com/GuruGabe/GAM-GUI-Overlay/wiki) or [download it as a PDF](https://github.com/GuruGabe/GAM-GUI-Overlay/wiki/GAMGUI-Manual.pdf) -
+installation, every window, step-by-step guides and every task explained.
+
 ![GAMGUI main window](screenshot.png)
 
 ---
@@ -522,6 +525,10 @@ devices).
   orphaned files** into a folder so nothing gets lost.
 - **Upload from your PC** into any user's Drive, optionally converting Word /
   Excel / PowerPoint / CSV to Google Docs / Sheets / Slides.
+- **Get an older version of a file (3.16):** **List a file's revisions** shows
+  the versions and their dates; put a revision ID in **Download a file** to
+  save that one (Google Docs, Google Sheets and ordinary files; needs GAM
+  7.57.01 or newer).
 - **Undo and clean up:** restore a trashed file (or every trashed file that
   matches a query), or permanently purge one.
 - **Outside sharing on Shared Drives (2.76):** **Find outside sharing on

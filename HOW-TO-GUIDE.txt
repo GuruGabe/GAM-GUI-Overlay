@@ -514,6 +514,16 @@
     a Word, Excel, or PowerPoint file into a Google Doc, Sheet, or Slides,
     choose it under "Convert to".
 
+  GET AN OLDER VERSION OF A DRIVE FILE
+    1. Drive > List a file's revisions. Type the file's owner and the file
+       ID, Run. Note the ID next to the date you want.
+    2. Drive > Download a file. Same owner and file ID, and put that ID in
+       "Which version". Run.
+    Works for Google Docs, Google Sheets and ordinary files (PDF, Word...).
+    Google does not offer older versions of Slides or Drawings this way:
+    open the file, File > Version history, and make a copy of the version.
+    Needs GAM 7.57.01 or newer (GAMGUI warns you if yours is older).
+
   CHECK AN OU IS EMPTY BEFORE DELETING IT
     Org Units > Is this OU empty? It lists any users, Chromebooks,
     browsers, Shared Drives, or sub-OUs still inside.
