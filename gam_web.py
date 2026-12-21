@@ -38,6 +38,7 @@ import datetime
 import threading
 import subprocess
 import http.server
+import re
 
 # --- Import GAMGUI for its DATA and LOGIC only (never opens a window) --------
 # GAMGUI is a tkinter app; on a headless server tkinter may not be installed.
@@ -3308,10 +3309,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._send(200, json.dumps(
                     {"output": "gam was not found on this machine.", "code": 1}))
                 return
-            if "command" in data:                      # custom command
-                argv = _split(data["command"])
-            else:
-                argv = list(data.get("argv") or [])
+            try:
+                # Do not execute free-form command text from the request body.
+                # Only allow structured argv input and validate each argument.
+                argv = _validate_gam_argv(list(data.get("argv") or []))
+            except Exception as exc:
+                self._send(200, json.dumps({"output": str(exc), "code": 1}))
+                return
             try:
                 proc = subprocess.run([GAM] + argv, capture_output=True,
                                       text=True, encoding="utf-8",
@@ -3385,6 +3389,29 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._send(200, json.dumps(incident_confirm(data)))
         else:
             self._send(404, "{}")
+
+
+_SAFE_ARG_RE = re.compile(r"^[A-Za-z0-9._:@%+=,/\-]+$")
+
+
+def _validate_gam_argv(argv):
+    if not isinstance(argv, list):
+        raise ValueError("argv must be a list")
+    if len(argv) > 256:
+        raise ValueError("too many arguments")
+    out = []
+    for a in argv:
+        if not isinstance(a, str):
+            raise ValueError("all argv entries must be strings")
+        s = a.strip()
+        if not s:
+            raise ValueError("empty argument is not allowed")
+        if len(s) > 512:
+            raise ValueError("argument too long")
+        if not _SAFE_ARG_RE.match(s):
+            raise ValueError(f"unsafe argument: {s}")
+        out.append(s)
+    return out
 
 
 def _split(command):
