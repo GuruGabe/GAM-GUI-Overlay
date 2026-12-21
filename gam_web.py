@@ -117,7 +117,10 @@ def host_allowed(host_header):
     if host in ("127.0.0.1", "localhost", "[::1]") or host in _EXTRA_HOSTS:
         return True
     # Google Cloud Shell Web Preview hostnames.
-    return host.endswith(".cloudshell.dev") or host.endswith("-dot-devshell.appspot.com")
+    return (
+        host.endswith(".cloudshell.dev")
+        or re.fullmatch(r"[a-z0-9-]+-dot-devshell\.appspot\.com", host) is not None
+    )
 
 
 def _resolve_gam():
