@@ -56,13 +56,17 @@ import tkinter as tk           # The GUI toolkit that ships with Python
 from tkinter import ttk, messagebox, filedialog, scrolledtext, simpledialog
 
 APP_NAME = "GAMGUI"
-APP_VERSION = "3.16"
+APP_VERSION = "3.17"
 
 # GitHub repo that publishes GAMGUI releases, and the API endpoint used by the
 # built-in update check. The check only READS this public endpoint (no token).
 UPDATE_REPO = "GuruGabe/GAM-GUI-Overlay"
 UPDATE_API_URL = "https://api.github.com/repos/" + UPDATE_REPO + "/releases/latest"
 UPDATE_RELEASES_URL = "https://github.com/" + UPDATE_REPO + "/releases/latest"
+# 3.17: the manual - the GitHub wiki, and the same text as one PDF
+# (Help > Manual / Manual as PDF, and the browser version's Manual link).
+MANUAL_URL = "https://github.com/" + UPDATE_REPO + "/wiki"
+MANUAL_PDF_URL = MANUAL_URL + "/" + APP_NAME + "-Manual.pdf"
 
 # =============================================================================
 # SECTION: Locating gam and application folders
@@ -754,6 +758,10 @@ class GamGui(tk.Tk):
         # "Help" menu: manual update check, a toggle for the startup check, and
         # an About box. The checkbutton reflects/stores the saved preference.
         help_menu = tk.Menu(menubar, tearoff=0)
+        # 3.17: the manual first - what most people open the Help menu for.
+        help_menu.add_command(label="Manual", command=lambda: self._open_manual(pdf=False))
+        help_menu.add_command(label="Manual as PDF", command=lambda: self._open_manual(pdf=True))
+        help_menu.add_separator()
         help_menu.add_command(label="Check for updates now...",
                               command=lambda: self._check_updates_async(auto=False))
         self.check_updates_var = tk.BooleanVar(value=self.check_updates)
@@ -7589,6 +7597,21 @@ class GamGui(tk.Tk):
                 self.config_parser.write(handle)
         except Exception:
             pass
+
+    def _open_manual(self, pdf=False):
+        # 3.17: Help > Manual and Help > Manual as PDF. The manual is the
+        # program's GitHub wiki; the PDF is the same text in one file, for
+        # printing or reading offline. Both open in the default web browser.
+        url = MANUAL_PDF_URL if pdf else MANUAL_URL
+        try:
+            opened = webbrowser.open(url)
+        except Exception:                     # no usable browser at all
+            opened = False
+        if not opened:
+            # No browser could be started (for example on a computer without
+            # a desktop session): show the address so it can be copied.
+            messagebox.showinfo(APP_NAME, "Open this address in a web browser:\n\n" + url,
+                                parent=self)
 
     def _show_about(self):
         # Simple About box with the version and repo.

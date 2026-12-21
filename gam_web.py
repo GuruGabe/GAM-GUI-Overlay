@@ -2113,6 +2113,7 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8">
  body{margin:0;font:14px/1.45 system-ui,Segoe UI,Roboto,Arial;background:var(--bg);color:var(--fg)}
  header{background:#202124;color:#fff;padding:8px 14px;font-weight:600}
  header small{font-weight:400;color:#9aa0a6;margin-left:8px}
+ header a.manual{float:right;color:#e8eaed;font-weight:400}
  .wrap{display:flex;height:calc(100vh - 39px)}
  .left{width:290px;overflow:auto;border-right:1px solid var(--line);background:var(--panel)}
  .right{flex:1;overflow:auto;padding:14px}
@@ -2156,7 +2157,7 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8">
  .pkfoot{display:flex;gap:6px;margin-top:8px}
  .pkfoot .gap{flex:1}
 </style></head><body>
-<header>GAM Web <small>a browser front-end for GAM (Cloud Shell friendly)</small></header>
+<header>GAM Web <small>a browser front-end for GAM (Cloud Shell friendly)</small><a class="manual" href="https://github.com/GuruGabe/GAM-GUI-Overlay/wiki" target="_blank" rel="noopener noreferrer">Manual</a></header>
 <div id="gam" class="gam"></div>
 <div class="wrap">
   <div class="left"><div class="search"><input id="q" placeholder="Search tasks..."></div><div id="tree"></div></div>

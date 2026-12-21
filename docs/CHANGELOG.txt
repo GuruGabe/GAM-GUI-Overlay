@@ -1,6 +1,15 @@
 ================================================================================
   CHANGELOG - GAMGUI
 ================================================================================
+12-21-2026  v3.17 HELP > MANUAL.
+                  - The Help menu starts with Manual and Manual as PDF
+                    (Gabe). Manual opens the instruction manual (the
+                    program's GitHub wiki) in the web browser; Manual as
+                    PDF opens the same text as one PDF, for printing or
+                    reading offline. When no browser can be started, the
+                    address is shown instead.
+                  - The browser version has a Manual link at the top.
+                  - Test: tests/test_v317_help_manual.py.
 12-21-2026  v3.16 DOWNLOAD AN OLDER VERSION OF A DRIVE FILE.
                   - Drive > Download a file has a new optional box, "Which
                     version" (Gabe). Put in a revision ID from "List a

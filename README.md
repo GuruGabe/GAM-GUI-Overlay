@@ -14,7 +14,7 @@ window. You get GAM's power without memorizing any commands.
 ![Dependencies](https://img.shields.io/badge/dependencies-none%20(standard%20library)-brightgreen)
 
 **Manual:** [read it online](https://github.com/GuruGabe/GAM-GUI-Overlay/wiki) or [download it as a PDF](https://github.com/GuruGabe/GAM-GUI-Overlay/wiki/GAMGUI-Manual.pdf) -
-installation, every window, step-by-step guides and every task explained.
+installation, every window, step-by-step guides and every task explained. In the program: **Help > Manual**.
 
 ![GAMGUI main window](screenshot.png)
 
