@@ -16278,7 +16278,7 @@ _LICENSE_SKUS = {
 }
 
 # 2.92: GAM's own license table (gamlib/glskus.py _SKUS; refreshed to GAM
-# 7.48.31 in 2.93):
+# 7.48.31 in 2.93 and to GAM 7.57.03 in 3.18):
 # SKU id -> (product id, display name, aliases). GAM accepts a license as its
 # SKU id, an alias or its display name (GAM's getProductAndSKU), so GAMGUI
 # does too - before 2.92 it refused 43 products it did not list itself
@@ -16324,6 +16324,11 @@ GAM_SKUS = {
     '1010490001': ('101049', 'Endpoint Education Upgrade', ('eeu',)),
     '1010500001': ('101050', 'Colab Pro', ('colabpro',)),
     '1010500002': ('101050', 'Colab Pro+', ('colabpro+', 'colabproplus')),
+    # 3.18: added by GAM 7.57.02 (Gemini Team) and 7.57.03 (the other two).
+    '1010520001': ('101052', 'Google Chat Interoperability', ('chatinterop', 'chatinteroperability')),
+    '1010540001': ('101054', 'AppSheet User Pass', ('appsheetuserpass',)),
+    '1010680001': ('101068', 'Gemini Team Standard', ('geminiteamstandard', 'gts')),
+    '1010680005': ('101068', 'Gemini Team Premium', ('geminiteampremium', 'gtp')),
     'Google-Apps': ('Google-Apps', 'G Suite Legacy', ('standard', 'free')),
     'Google-Apps-For-Business': ('Google-Apps', 'G Suite Basic', ('gafb', 'gafw', 'basic', 'gsuitebasic')),
     'Google-Apps-For-Education': ('Google-Apps', 'Google Workspace for Education - Fundamentals', ('gafe', 'gsuiteeducation', 'gsuiteedu')),
@@ -16370,8 +16375,14 @@ GAM_SKUS = {
 # table until GAM 7.48.31 (GAM issue #2011, reported from GAMGUI): sent as
 # GAM's no-validate form 'nv:<product>:<sku>', which every GAM version
 # accepts - a plain id is 'Invalid choice' on GAM older than 7.48.31.
+# 3.18: the four products GAM 7.57.02 / 7.57.03 added go the same way, so
+# they also work with an older GAM.
 GOOGLE_ONLY_SKUS = {"1010430002": "101043",     # Additional Storage 100 GB
-                    "1010430003": "101043"}     # Additional Storage 1TB
+                    "1010430003": "101043",     # Additional Storage 1TB
+                    "1010520001": "101052",     # Google Chat Interoperability
+                    "1010540001": "101054",     # AppSheet User Pass
+                    "1010680001": "101068",     # Gemini Team Standard
+                    "1010680005": "101068"}     # Gemini Team Premium
 
 
 def _sku_norm(text):
