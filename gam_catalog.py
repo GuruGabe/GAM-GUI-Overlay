@@ -5633,12 +5633,17 @@ TASKS = {
     "Copies a Drive file or folder. Add  newfilename \"Name\"  or  parentid "
     "<folderId>  in the advanced box to rename or place the copy. Google "
     "Sheets: choose whether their protected ranges (and who may edit them) "
-    "come along (GAM 7.49.05 or later for folders).",
-    "user {email} copy drivefile {fileid} [{protect}]",
+    "come along (GAM 7.49.05 or later for folders). Comments: choose "
+    "whether the open comments are copied too (GAM 7.57.04 or later).",
+    "user {email} copy drivefile {fileid} [{protect}] [{comments}]",
     [F("File owner", "email"), F("File/folder ID", "fileid"),
      F("Protected ranges in Google Sheets", "protect", default="As Drive copies them",
        valuemap={"As Drive copies them": "",
                  "Copy them and who may edit them": "copysheetprotectedranges"}),
+     # 3.19: GAM 7.57.04's copycomments (Google copies OPEN comments only).
+     F("Comments", "comments", False, default="Leave them out",
+       valuemap={"Leave them out": "",
+                 "Copy the open comments": "copycomments"}),
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)]),
   # 2.70: destination folder box, and GAM 7.45's movefilepermissions - when
   # moving into a Shared Drive, "No" removes the file's own sharing first so
@@ -8534,7 +8539,11 @@ TASKS = {
                  "Secure LDAP (ldap)": "ldap",
                  "Google Cloud (gcp)": "gcp",
                  "Cloud Search (cloudsearch)": "cloudsearch",
-                 "Looker Studio (datastudio)": "datastudio"}),
+                 "Looker Studio (datastudio)": "datastudio",
+                 # 3.19: the three logs GAM 7.57.04 added.
+                 "Chrome sync (chromesync)": "chromesync",
+                 "Gemini notebooks (gemininotebook)": "gemininotebook",
+                 "Workspace Studio (workspacestudio)": "workspacestudio"}),
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)]),
   T("Usage report - users over a date range - CSV/Sheet",
     "Prints per-user usage (storage, Gmail and Drive activity, last login, and "
@@ -15323,6 +15332,66 @@ def old_revision_warning(argv, gam_version=""):
     return ""
 
 
+# The GAM version that puts OU paths into Google's web address correctly, and
+# keeps a Chat space's other details when one of them is changed.
+GAM_OU_PATH_FIXED = (7, 57, 5)
+GAM_CHAT_DETAILS_FIXED = (7, 57, 5)
+OU_KEYWORDS = {"ou", "org", "orgunit", "ouandchildren", "browserou"}
+# Things GAM changes after asking Google for the OU by its path.
+OU_LOOKUP_THINGS = {
+    "chromepolicy", "chromenetwork", "browsertoken", "browser", "browsers",
+    "admin", "hold", "vaulthold", "vaultquery", "export", "vaultexport",
+    "shareddrive", "teamdrive", "inboundssoassignment", "printer",
+}
+
+
+def ou_hash_warning(argv, gam_version=""):
+    # 3.19: a warning for a command that changes an OU, or something looked up
+    # by its OU, when the OU's path contains '#', or "". GAM before 7.57.05
+    # drops everything from the '#' on, so '/Test/base#2' became '/Test/base':
+    # if that OU exists, GAM changes IT and reports success (seen live, GAM
+    # pull request 2370). Selecting or moving users and Chromebooks by OU was
+    # never affected. gam_version unknown = warn, to be safe.
+    have = version_tuple(gam_version)
+    if have and have >= GAM_OU_PATH_FIXED:
+        return ""
+    if not any("#" in str(a) for a in argv) or classify_command(argv)[0] == "read-only":
+        return ""
+    words = _gam_words(argv)
+    looked_up = bool(OU_LOOKUP_THINGS & set(words))
+    for i in range(1, len(words)):
+        if "#" not in words[i]:
+            continue
+        # update org <path> / delete org <path>
+        the_ou = i >= 2 and words[i - 1] in ("org", "orgs") and words[i - 2] in ("update", "delete")
+        if the_ou or (looked_up and (words[i - 1] in OU_KEYWORDS or words[i].startswith("/"))):
+            return ("WARNING - GAM bug before 7.57.05: GAM drops everything from the "
+                    "# on in an OU's path, so /Staff/Room#2 becomes /Staff/Room. If "
+                    "an OU with that shorter path exists, GAM uses THAT one and "
+                    "reports success. Update GAM to 7.57.05 or newer first.")
+    return ""
+
+
+def chat_details_warning(argv, gam_version=""):
+    # 3.19: a warning for 'update chatspace' with a new description and no
+    # guidelines (or the other way round), or "". GAM before 7.57.05 sends
+    # Google only the one that changes, and Google then clears the other.
+    # gam_version unknown = warn, to be safe.
+    have = version_tuple(gam_version)
+    if have and have >= GAM_CHAT_DETAILS_FIXED:
+        return ""
+    words = _gam_words(argv)
+    if "chatspace" not in words or words[words.index("chatspace") - 1] != "update":
+        return ""
+    given = {"description", "guidelines"} & set(words)
+    if len(given) != 1:
+        return ""
+    other = ({"description", "guidelines"} - given).pop()
+    return ("WARNING - GAM bug before 7.57.05: changing a space's %s ERASES its "
+            "%s, if it has any. Update GAM to 7.57.05 or newer first, or give both "
+            "in this command." % (given.pop(), other))
+
+
 def known_gam_bug(argv, gam_version=""):
     # A warning for a typed command that hits a KNOWN GAM bug in the GAM
     # that will run it, or "". gam_version: the installed GAM's version
@@ -15334,7 +15403,8 @@ def known_gam_bug(argv, gam_version=""):
     have = version_tuple(gam_version)
     if have and have >= (7, 48, 21):
         return (key_upload_warning(argv, gam_version) or broad_target_warning(argv, gam_version)
-                or old_revision_warning(argv, gam_version))
+                or old_revision_warning(argv, gam_version) or ou_hash_warning(argv, gam_version)
+                or chat_details_warning(argv, gam_version))
     words = [str(a).lower().replace("_", "") for a in argv]
     for i in range(len(words) - 1):
         if words[i] == "purge" and words[i + 1] in ("events", "event") \
@@ -15344,7 +15414,8 @@ def known_gam_bug(argv, gam_version=""):
                     "the matched events, even though GAM says 'Not Deleted'. "
                     "It is not a preview. Update GAM to 7.48.21 or newer.")
     return (key_upload_warning(argv, gam_version) or broad_target_warning(argv, gam_version)
-            or old_revision_warning(argv, gam_version))
+            or old_revision_warning(argv, gam_version) or ou_hash_warning(argv, gam_version)
+            or chat_details_warning(argv, gam_version))
 
 
 def command_kind_text(kind, words):
@@ -15549,6 +15620,11 @@ GAM_VERSION_NEEDS = [
     # type gemini_in_workspace (GamUpdate.txt; GAM source).
     ("3072", ("localkeysize",), "7.56.03"),
     ("gemini_in_workspace", (), "7.57.00"),
+    # 3.19: GAM 7.57.04 (REPORT_CHOICE_MAP; getCopyMoveOptions).
+    ("chromesync", ("report",), "7.57.04"),
+    ("gemininotebook", ("report",), "7.57.04"),
+    ("workspacestudio", ("report",), "7.57.04"),
+    ("copycomments", ("copy",), "7.57.04"),
 ]
 
 
@@ -16278,7 +16354,7 @@ _LICENSE_SKUS = {
 }
 
 # 2.92: GAM's own license table (gamlib/glskus.py _SKUS; refreshed to GAM
-# 7.48.31 in 2.93 and to GAM 7.57.03 in 3.18):
+# 7.48.31 in 2.93, to GAM 7.57.03 in 3.18 and to GAM 7.57.05 in 3.19):
 # SKU id -> (product id, display name, aliases). GAM accepts a license as its
 # SKU id, an alias or its display name (GAM's getProductAndSKU), so GAMGUI
 # does too - before 2.92 it refused 43 products it did not list itself
@@ -16300,6 +16376,9 @@ GAM_SKUS = {
     '1010330002': ('101033', 'Google Voice Premier', ('gvpremier', 'voicepremier', 'googlevoicepremier')),
     '1010330003': ('101033', 'Google Voice Starter', ('gvstarter', 'voicestarter', 'googlevoicestarter')),
     '1010330004': ('101033', 'Google Voice Standard', ('gvstandard', 'voicestandard', 'googlevoicestandard')),
+    # 3.19: added by GAM 7.57.05, with the four more marked 3.19 below.
+    '1010330005': ('101033', 'Google Voice SIP Link Standard', ('gvsiplinkstandard', 'voicesiplinkstandard', 'googlevoicesiplinkstandard')),
+    '1010330006': ('101033', 'Google Voice SIP Link Premier', ('gvsiplinkpremier', 'voicesiplinkpremier', 'googlevoicesiplinkpremier')),
     '1010350001': ('101035', 'Cloud Search', ('cloudsearch',)),
     '1010360001': ('101036', 'Google Meet Global Dialing', ('meetdialing', 'googlemeetglobaldialing')),
     '1010370001': ('101037', 'Google Workspace for Education: Teaching and Learning Upgrade', ('gwetlu', 'workspaceeducationupgrade')),
@@ -16333,6 +16412,7 @@ GAM_SKUS = {
     'Google-Apps-For-Business': ('Google-Apps', 'G Suite Basic', ('gafb', 'gafw', 'basic', 'gsuitebasic')),
     'Google-Apps-For-Education': ('Google-Apps', 'Google Workspace for Education - Fundamentals', ('gafe', 'gsuiteeducation', 'gsuiteedu')),
     'Google-Apps-For-Government': ('Google-Apps', 'Google Workspace Government', ('gafg', 'gsuitegovernment', 'gsuitegov')),
+    'Google-Apps-For-Nonprofits': ('Google-Apps', 'Google Workspace for Nonprofits', ('gafn', 'gsuitenonprofits')),   # 3.19
     'Google-Apps-For-Postini': ('Google-Apps', 'Google Apps Message Security', ('gams', 'postini', 'gsuitegams', 'gsuitepostini', 'gsuitemessagesecurity')),
     'Google-Apps-Lite': ('Google-Apps', 'G Suite Lite', ('gal', 'gsl', 'lite', 'gsuitelite')),
     'Google-Apps-Unlimited': ('Google-Apps', 'G Suite Business', ('gau', 'gsb', 'unlimited', 'gsuitebusiness')),
@@ -16345,6 +16425,9 @@ GAM_SKUS = {
     '1010020030': ('Google-Apps', 'Google Workspace Frontline Starter', ('wsflw', 'workspacefrontline', 'workspacefrontlineworker')),
     '1010020031': ('Google-Apps', 'Google Workspace Frontline Standard', ('wsflwstan', 'workspacefrontlinestan', 'workspacefrontlineworkerstan')),
     '1010020034': ('Google-Apps', 'Google Workspace Frontline Plus', ('wsflwplus', 'workspacefrontlineplus', 'workspacefrontlineworkerplus')),
+    # 3.19
+    '1010020035': ('Google-Apps', 'Google Workspace Business Continuity', ('wsbc', 'workspacebusinesscontinuity')),
+    '1010020036': ('Google-Apps', 'Google Workspace Business Continuity Plus', ('wsbcplus', 'workspacebusinesscontinuityplus')),
     '1010340001': ('101034', 'Google Workspace Enterprise Plus - Archived User', ('gseau', 'enterprisearchived', 'gsuiteenterprisearchived')),
     '1010340002': ('101034', 'Google Workspace Business - Archived User', ('gsbau', 'businessarchived', 'gsuitebusinessarchived')),
     '1010340003': ('101034', 'Google Workspace Business Plus - Archived User', ('wsbizplusarchived', 'workspacebusinessplusarchived')),
@@ -16352,7 +16435,8 @@ GAM_SKUS = {
     '1010340005': ('101034', 'Google Workspace Business Starter - Archived User', ('wsbizstarterarchived', 'workspacebusinessstarterarchived')),
     '1010340006': ('101034', 'Google Workspace Business Standard - Archived User', ('wsbizstanarchived', 'workspacebusinessstanarchived')),
     '1010340007': ('101034', 'Google Workspace for Education Fundamentals - Archived User', ('gwefau', 'gwefarchived', 'workspaceeducationfundamentalsarchived')),
-    '1010060001': ('101006', 'Google Workspace Essentials (formerly G Suite Essentials)', ('gsuiteessentials', 'essentials', 'd4e', 'driveenterprise', 'drive4enterprise', 'wsess', 'workspaceesentials')),
+    # 3.19: product '101006' until GAM 7.57.05 corrected it.
+    '1010060001': ('Google-Apps', 'Google Workspace Essentials (formerly G Suite Essentials)', ('gsuiteessentials', 'essentials', 'd4e', 'driveenterprise', 'drive4enterprise', 'wsess', 'workspaceesentials')),
     '1010060003': ('Google-Apps', 'Google Workspace Enterprise Essentials', ('wsentess', 'workspaceenterpriseessentials')),
     '1010060005': ('Google-Apps', 'Google Workspace Enterprise Essentials Plus', ('wsessplus', 'workspaceessentialsplus')),
     'Google-Drive-storage-20GB': ('Google-Drive-storage', 'Google Drive Storage 20GB', ('drive20gb', '20gb', 'googledrivestorage20gb')),
@@ -16367,6 +16451,9 @@ GAM_SKUS = {
     'Google-Vault': ('Google-Vault', 'Google Vault', ('vault', 'googlevault')),
     'Google-Vault-Former-Employee': ('Google-Vault', 'Google Vault - Former Employee', ('vfe', 'googlevaultformeremployee')),
     'Google-Chrome-Device-Management': ('Google-Chrome-Device-Management', 'Google Chrome Device Management', ('chrome', 'cdm', 'googlechromedevicemanagement')),
+    # 3.19
+    'Chrome-Active-Directory': ('Google-Chrome-Device-Management', 'Chrome Enterprise - Microsoft Active Directory Integration', ('cad', 'chromeactivedirectory')),
+    'Google-Chrome-Device-Management-Perpetual': ('Google-Chrome-Device-Management', 'ChromeOS Upgrade (Perpetual)', ('cdmperpetual', 'chromeosupgradeperpetual')),
 }
 
 
@@ -16377,12 +16464,23 @@ GAM_SKUS = {
 # accepts - a plain id is 'Invalid choice' on GAM older than 7.48.31.
 # 3.18: the four products GAM 7.57.02 / 7.57.03 added go the same way, so
 # they also work with an older GAM.
+# 3.19: the same for the seven products GAM 7.57.05 added, and for Workspace
+# Essentials, which older GAM versions send with the wrong product.
 GOOGLE_ONLY_SKUS = {"1010430002": "101043",     # Additional Storage 100 GB
                     "1010430003": "101043",     # Additional Storage 1TB
                     "1010520001": "101052",     # Google Chat Interoperability
                     "1010540001": "101054",     # AppSheet User Pass
                     "1010680001": "101068",     # Gemini Team Standard
-                    "1010680005": "101068"}     # Gemini Team Premium
+                    "1010680005": "101068",     # Gemini Team Premium
+                    "1010330005": "101033",     # Google Voice SIP Link Standard
+                    "1010330006": "101033",     # Google Voice SIP Link Premier
+                    "1010020035": "Google-Apps",     # Business Continuity
+                    "1010020036": "Google-Apps",     # Business Continuity Plus
+                    "1010060001": "Google-Apps",     # Workspace Essentials
+                    "Google-Apps-For-Nonprofits": "Google-Apps",
+                    "Chrome-Active-Directory": "Google-Chrome-Device-Management",
+                    "Google-Chrome-Device-Management-Perpetual":
+                        "Google-Chrome-Device-Management"}
 
 
 def _sku_norm(text):

@@ -1,6 +1,31 @@
 ================================================================================
   CHANGELOG - GAMGUI
 ================================================================================
+12-29-2026  v3.19 GAM 7.57.04 AND 7.57.05: LICENSES, LOGS, COMMENTS.
+                  - The license boxes and the License column of a CSV file
+                    accept the seven products GAM added: Google Voice SIP
+                    Link Standard and Premier, Google Workspace Business
+                    Continuity and Business Continuity Plus, Google
+                    Workspace for Nonprofits, Chrome Enterprise - Microsoft
+                    Active Directory Integration and ChromeOS Upgrade
+                    (Perpetual). They work with older GAM versions too.
+                  - Google Workspace Essentials licenses are sent with the
+                    right product, also with an older GAM. GAM had it wrong
+                    until 7.57.05.
+                  - Reports > Activity report (advanced) offers three more
+                    logs: Chrome sync, Gemini notebooks and Workspace
+                    Studio (GAM 7.57.04 or newer).
+                  - Drive > Copy a file/folder has a Comments choice: leave
+                    them out, as before, or copy the open comments (GAM
+                    7.57.04 or newer).
+                  - With a GAM older than 7.57.05, GAMGUI now warns before
+                    two kinds of commands. An OU whose name contains #:
+                    GAM drops everything from the # on and can change a
+                    different OU. A new description for a Chat space: GAM
+                    erases the space's guidelines.
+                  - Checked against GAM 7.57.05: every GAMGUI command still
+                    parses (tests/parse_check_gam.py).
+                  - Test: tests/test_v319_gam75705.py.
 12-23-2026  v3.18 FOUR NEW LICENSES (GAM 7.57.02 AND 7.57.03).
                   - The license boxes and the License column of a CSV file
                     accept the four products GAM added: Gemini Team
