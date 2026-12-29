@@ -361,6 +361,32 @@ def compromised_step_state(rc, out):
             -2: "stopped after 10 minutes (too much data)"}.get(rc, "exit code %d" % rc)
 
 
+def compromised_ending(plan, results):
+    # 3.20: how the guided run ended. plan = compromised_plan(); results = [(phase,
+    # label, exit code)] of the steps that ran, in order. -> (title, text); the text
+    # is "" when every step worked.
+    def bad(code):
+        return code not in (0, 60)               # 60 = there was nothing to remove
+    ran = [(phase, label) for phase, label, _code in results]
+    not_run = [(phase, label + " (not run)") for phase, label, _a, _n in plan
+               if (phase, label) not in ran]
+    failed = [(phase, label) for phase, label, code in results if bad(code)] + not_run
+    lock = [label for phase, label in failed if phase in ("CONTAIN", "SUSPEND")]
+    other = [label for phase, label in failed if phase == "REMOVE"]
+    evidence = [label for phase, label in failed if phase == "EVIDENCE"]
+    text = ""
+    if lock:
+        text += ("ATTENTION: THE ACCOUNT MAY STILL BE OPEN TO THE ATTACKER.\n"
+                 "These steps did not work - do them now in the Admin console (Directory > Users):\n"
+                 + "".join("  - " + label + "\n" for label in lock))
+    if other:
+        text += "Not removed - look at the lines above:\n" + "".join("  - " + label + "\n" for label in other)
+    if evidence:
+        text += ("Evidence that is missing or not complete (an empty file here does not mean there was "
+                 "nothing):\n" + "".join("  - " + label + "\n" for label in evidence))
+    return ("ATTENTION" if lock else "NOT COMPLETE" if other else "DONE"), text
+
+
 SIGNIN_IP_COLUMNS = ["ipAddress", "country", "signIns", "suspicious", "failed", "first",
                      "last", "types"]
 
@@ -469,6 +495,32 @@ def mailbox_audit_checks(email):
         ("Send-as identities", ["user", email, "show", "sendas"]),
         ("Mailbox delegates", ["user", email, "show", "delegates"]),
     ]
+
+
+def mailbox_audit_ending(failed):
+    # 3.20: the audit's last lines. failed = the labels of the checks GAM could not do.
+    if not failed:
+        return "\n===== AUDIT COMPLETE =====\n"
+    return ("\n===== AUDIT NOT COMPLETE =====\nGAM could not check:\n"
+            + "".join("  - " + label + "\n" for label in failed)
+            + "An empty section above does NOT mean that there is nothing there. Look at GAM's "
+              "message in that section.\n")
+
+
+# 3.20: GAM's 'delete messages' and 'modify messages' look in Spam and Trash
+# (includeSpamTrash in its processMessagesThreads); 'print' and 'show messages'
+# only with includespamtrash. A search without it showed less than the
+# deletion removed, and the phishing clean-ups never found those copies.
+def _whose_files_field():
+    # 3.20: print diskusage / print filetree leave out other people's files.
+    return F("Whose files", "whose", False, default="Only files this person owns (they use this person's storage)",
+             valuemap={"Only files this person owns (they use this person's storage)": "",
+                       "Everybody's files": "anyowner"})
+
+
+def _spam_trash_field():
+    return F("Spam and Trash", "spamtrash", False, default="Look there too",
+             valuemap={"Look there too": "includespamtrash", "Leave them out": ""})
 
 
 def _mail_fields(more_example="after:2026/10/01 has:attachment"):
@@ -1488,6 +1540,13 @@ def _contact_clean_fields():
     ]
 
 
+def _whose_files_box():
+    # 3.20: see the {ownquery:QUERY:WHOSE} token in build_command.
+    return F("Whose files", "whose", default="Only files this person owns",
+             valuemap={"Only files this person owns": "own",
+                       "Also files other people shared with them": "any"})
+
+
 def _rm_contacts_box():
     # 3.02: the box on Delete user / Suspend user (contacts_followup).
     return F("Also remove them from everyone's contacts", "rmcontacts", default="No",
@@ -1697,8 +1756,8 @@ def _label_cleanup_tasks():
         T("Delete labels whose name matches a pattern (DESTRUCTIVE)",
           "Deletes every label of the mailbox whose name matches a regular "
           "expression - e.g. ^Old/ for 'Old' and everything under it. The "
-          "messages are NOT deleted; they just lose that label. Use Show labels "
-          "first to see what matches.",
+          "messages are NOT deleted; they just lose that label, and "
+          "Google cannot bring it back. Use Show labels first to see what matches.",
           "user {email} delete labels regex:{pattern}",
           [F("Mailbox", "email"),
            F("Label names matching (regular expression, e.g. ^Old/)", "pattern")],
@@ -1706,7 +1765,7 @@ def _label_cleanup_tasks():
         T("Delete ALL of a user's labels (DESTRUCTIVE)",
           "Deletes every label the user made (Inbox, Sent and the other system "
           "labels stay). The messages are NOT deleted; they just lose their "
-          "labels.",
+          "labels. Google cannot bring the labels back.",
           "user {email} delete labels --ALL_LABELS--",
           [F("Mailbox", "email")], destructive=True),
     ]
@@ -2387,6 +2446,12 @@ def pir_summary_text(rec):
             s["label"], s["query"] or "-", s["hold"] or "-", s["export"] or "-",
             s["count"] if s["count"] != "" else "-", s["status"] or "-",
             ("  ERROR: " + s["error"]) if s["error"] else ""))
+        # 3.20: what is missing belongs in the record of a request.
+        if s.get("count_note"):
+            lines.append("            NOT COUNTED: " + s["count_note"])
+        if s.get("left_out"):
+            lines.append("            ATTENTION: Vault left %d item(s) out of this export - see the "
+                         "matter in Vault > Exports" % s["left_out"])
         for f in s["downloaded"]:
             lines.append("            downloaded %s (%s bytes) %s" % (f["file"], f["bytes"], f["when"]))
     if any(s["downloaded"] for s in rec["services"].values()):
@@ -2501,7 +2566,7 @@ def _license_holder_task():
              "bulk license change. Was Ross Scroggs' GetLicenseHolders.py (GAM-Scripts) "
              "- GAM does it now.",
              "{userscope:usertype:userval} print users licenses onelicenseperrow {todrive}",
-             [*_user_scope(), *_out()])
+             [*_user_scope("both"), *_out()])
 
 
 def _gam_script_finds():
@@ -2656,7 +2721,20 @@ def cros_file_selector(ctype, value, values):
             "id:" + tab.group(1)], ""
 
 
-def _user_scope():
+ALL_ACTIVE_LABEL = "ALL users (suspended accounts are left out)"
+ALL_TOO_LABEL = "ALL users, suspended accounts too"
+ALL_SUSPENDED_LABEL = "ALL suspended users"
+# 3.20: GAM's "all users" means every account that is NOT suspended
+# (glclargs.py ALL_USERS_QUERY_MAP). The other two selectors have their own
+# words. An OU, a group or a query includes suspended accounts.
+ALL_USER_WORDS = {"all": ["all", "users"], "all_susp": ["all", "users_ns_susp"],
+                  "all_onlysusp": ["all", "users_susp"]}
+
+
+def _user_scope(everyone="active"):
+    # everyone: "active" = the usual ALL choice; "both" = also a choice that
+    # includes suspended accounts (accounts and licenses: a mailbox or a Drive
+    # of a suspended person cannot be opened anyway); "suspended" = only them.
     # The user-target fields shared by every scope-based BULK user action. Splat
     # with *_user_scope() and put the {userscope:usertype:userval} token in the
     # template. The dropdown value (after friendly-label translation) is one of:
@@ -2671,7 +2749,9 @@ def _user_scope():
                     "A user query (e.g. orgUnitPath=/Students)": "query",
                     "A CSV column of emails (file:column)": "csv",
                     "A single user (email)": "user",
-                    "ALL users in the domain": "all"}),
+                    **{"active": {ALL_ACTIVE_LABEL: "all"},
+                       "both": {ALL_ACTIVE_LABEL: "all", ALL_TOO_LABEL: "all_susp"},
+                       "suspended": {ALL_SUSPENDED_LABEL: "all_onlysusp"}}[everyone]}),
         F("Scope value - email / OU path / group / query / file:column "
           "(blank only for ALL)", "userval", False),
     ]
@@ -3086,23 +3166,28 @@ TASKS = {
     [*_out(),
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)]),
   T("Delete user (DESTRUCTIVE)",
-    "Deletes the account. Recoverable with Undelete for about 20 days, "
+    "Deletes the account. An address that is only an alias is refused (3.20), "
+    "so a renamed person is not deleted by their old address. "
+    "Recoverable with Undelete for about 20 days, "
     "after that everything is gone. Transfer Drive/Calendar data first! "
     "'Also remove them from everyone's contacts' = Yes: afterwards their "
     "address and aliases are taken out of every user's contacts (Remove a "
     "person from everyone's contacts).",
-    "delete user {email}",
+    # 3.20: noactionifalias - after a rename the OLD address is an alias of
+    # the renamed person, and Google would delete that person.
+    "delete user {email} noactionifalias",
     [F("User email", "email"),
      _rm_contacts_box(),
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)],
     destructive=True),
   T("Bulk delete users from a CSV (DESTRUCTIVE)",
     "Deletes EVERY user listed in a CSV, one per row. The CSV needs a column of "
-    "user email addresses (the column name defaults to 'email'). Accounts are "
+    "user email addresses (the column name defaults to 'email'). A row whose "
+    "address is only an alias is refused (3.20). Accounts are "
     "recoverable with Undelete for about 20 days, then gone - TRANSFER "
     "Drive/Calendar data first, and TEST on a one-row CSV before the whole "
     "list.",
-    "csv {file} gam delete user ~{emailcol}",
+    "csv {file} gam delete user ~{emailcol} noactionifalias",
     [F("CSV file of user emails", "file", filepicker=True),
      F("Column name holding the email", "emailcol", default="email"),
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)],
@@ -3136,14 +3221,14 @@ TASKS = {
     "Your organization needs enough Archived User licenses for that "
     "edition, or Google refuses the ones it cannot cover.",
     "update users {userscope:usertype:userval} archived on",
-    [*_user_scope(),
+    [*_user_scope("both"),
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)],
     destructive=True),
   T("BULK: unarchive users (by OU / group / query / CSV)",
     "Makes MANY archived accounts normal accounts again - each needs a free "
     "regular Workspace license.",
     "update users {userscope:usertype:userval} archived off",
-    [*_user_scope(),
+    [*_user_scope("both"),
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)]),
   T("BULK: unsuspend users (by OU / group / query / CSV)",
     "Re-enables MANY suspended accounts at once (e.g. the returning students in "
@@ -3151,7 +3236,7 @@ TASKS = {
     "'Also move to OU' to move them all in the same step (e.g. back to their "
     "usual OU); blank keeps them where they are.",
     "update users {userscope:usertype:userval} suspended off [org {moveou}]",
-    [*_user_scope(),
+    [*_user_scope("suspended"),
      # 3.15 (Gabe 12-18-2026): optional move in the same 'update users'.
      F("Also move to OU (optional) e.g. /Suspended", "moveou", False),
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)]),
@@ -3159,7 +3244,7 @@ TASKS = {
     "Moves MANY users into a different OU at once - e.g. promoting a grade of "
     "students to next year's OU. Pick the target set, then the destination OU.",
     "update users {userscope:usertype:userval} org {neworg}",
-    [*_user_scope(),
+    [*_user_scope("both"),
      F("Destination OU path e.g. /Students/Grade10", "neworg"),
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)]),
   T("BULK: change users (any attribute) (by OU / group / query / CSV)",
@@ -3168,7 +3253,7 @@ TASKS = {
     "org /Students/Grade10  |  title Student. This is the power tool - it can "
     "make big changes, so TEST on a small scope first.",
     "update users {userscope:usertype:userval}",
-    [*_user_scope(),
+    [*_user_scope("both"),
      F("Change to apply (advanced) e.g. changepasswordatnextlogin on", "extra",
        rawappend=True)],
     destructive=True),
@@ -3474,9 +3559,9 @@ TASKS = {
        False, rawappend=True)]),
   T("BULK: delete groups from a CSV (DESTRUCTIVE)",
     "Deletes every group listed in a CSV column in ONE pass. This cannot be "
-    "undone - the groups and their membership lists are gone. TEST your CSV "
-    "first.",
-    "delete groups csvfile {file}:{groupcol}",
+    "undone - the groups and their membership lists are gone. A row whose "
+    "address is only an alias of a group is refused (3.20). TEST your CSV first.",
+    "delete groups csvfile {file}:{groupcol} noactionifalias",
     [F("CSV file of group emails", "file", filepicker=True),
      F("Column name holding the group emails", "groupcol", default="group"),
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)],
@@ -3559,8 +3644,9 @@ TASKS = {
      *_out(),
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)]),
   T("Delete group (DESTRUCTIVE)",
-    "Deletes the group itself. Member accounts are not affected.",
-    "delete group {group}",
+    "Deletes the group itself. Member accounts are not affected. An address that "
+    "is only an alias of a group is refused (3.20).",
+    "delete group {group} noactionifalias",
     [F("Group email", "group"),
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)],
     destructive=True),
@@ -4000,9 +4086,8 @@ TASKS = {
   T("Deprovision device (retire) (DESTRUCTIVE)",
     "Removes the Chromebook from management (retiring it / disposal). This "
     "frees the license. It cannot be undone without re-enrolling. To ALSO "
-    "wipe it, run 'Powerwash device' FIRST - once it is deprovisioned it no "
-    "longer takes commands. A device that is off powerwashes when it next "
-    "comes online.",
+    "wipe it, run 'Powerwash device' FIRST, while the device is on and "
+    "online - once it is deprovisioned it no longer takes commands.",
     "cros_sn {serial} update action deprovision_retiring_device acknowledge_device_touch_requirement",
     [F("Serial number", "serial"),
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)],
@@ -4030,7 +4115,8 @@ TASKS = {
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)],
     destructive=True),
   T("Wipe users from device (DESTRUCTIVE)",
-    "Removes all user profiles from the device but keeps enrollment.",
+    "Removes all user profiles from the device but keeps enrollment. Files saved "
+    "only on the device are lost.",
     "cros_sn {serial} issuecommand command wipe_users {doit}",
     [F("Serial number", "serial"),
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)],
@@ -4041,7 +4127,8 @@ TASKS = {
     [*_out(),
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)]),
   T("Find devices (query)",
-    "Prints devices matching a query, e.g.  sync:..  |  status:provisioned  "
+    "Prints devices matching a query, e.g.  sync:..2026-09-01  (last synced on or "
+    "before that day)  |  status:provisioned  "
     "|  asset_id:12345  |  user:jsmith. See the CrOS query help.",
     "print cros query {query} {todrive}",
     [F("Query e.g. status:deprovisioned", "query"),
@@ -4159,14 +4246,18 @@ TASKS = {
   T("BULK: deprovision devices (retire) (DESTRUCTIVE)",
     "Removes MANY Chromebooks from management at once (retiring / disposal), "
     "freeing their licenses - e.g. deprovisioning an end-of-life model. This "
-    "CANNOT be undone without re-enrolling each device. Add 'maxtodeprov "
-    "<number>' in the advanced box to cap how many it will touch as a safety "
-    "limit. To ALSO wipe them, run 'BULK: powerwash devices' on the same "
-    "devices FIRST - deprovisioned devices no longer take commands; devices "
-    "that are off powerwash when they next come online.",
-    "{crosscope:crostype:crosval} update action deprovision_retiring_device acknowledge_device_touch_requirement",
+    "CANNOT be undone without re-enrolling each device. Type how many "
+    "devices you expect: if more are found, GAM changes nothing. To ALSO "
+    "wipe them, run 'BULK: powerwash devices' on the same devices FIRST, "
+    "while they are on and online - deprovisioned devices no longer take "
+    "commands.",
+    "{crosscope:crostype:crosval} update action deprovision_retiring_device "
+    "acknowledge_device_touch_requirement maxtodeprov {maxdeprov}",
     [*_cros_scope(),
-     F("Extra arguments (advanced, e.g. maxtodeprov 50)", "extra", False,
+     # 3.20: GAM (7.43.05 and later) deprovisions ONE device unless
+     # maxtodeprov allows more, and 0 means "no limit" - so 0 is refused.
+     dict(F("How many devices at most", "maxdeprov"), wholenumber=True),
+     F("Extra arguments (advanced, optional)", "extra", False,
        rawappend=True)],
     destructive=True),
   T("BULK: reboot devices",
@@ -4187,8 +4278,9 @@ TASKS = {
     "One step for devices leaving the district: sends a remote POWERWASH "
     "(factory reset) to each device, then DEPROVISIONS it (removes it from "
     "management and frees its license) - in that order, because a "
-    "deprovisioned device no longer takes commands. Devices that are off "
-    "powerwash when they next come online. Only the devices whose powerwash "
+    "deprovisioned device no longer takes commands. Have the devices on and "
+    "online: Google does not say whether a device that is off still wipes "
+    "itself after it was deprovisioned. Only the devices whose powerwash "
     "Google ACCEPTS are deprovisioned; a device Google refuses (for example "
     "one that still has a command pending) is listed and saved to a CSV to "
     "retire later. Cannot be undone without re-enrolling. Not offered for "
@@ -4731,9 +4823,11 @@ TASKS = {
   T("Search messages (preview)",
     "Shows matching messages WITHOUT touching them. Always run this "
     "before any delete. Fill in the sender, subject words or Message-ID "
-    "(More search words take any Gmail search).",
-    "user {email} show messages query {mailquery:from:subject:msgid:more}",
-    [F("Mailbox", "email"), *_mail_fields(),
+    "(More search words take any Gmail search). It also looks in Spam and "
+    "Trash, as Delete messages does; Trash, Forward and Export leave those "
+    "messages alone.",
+    "user {email} show messages query {mailquery:from:subject:msgid:more} [{spamtrash}]",
+    [F("Mailbox", "email"), *_mail_fields(), _spam_trash_field(),
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)]),
   T("Trash messages (DESTRUCTIVE)",
     "Moves matching messages to Trash (recoverable ~30 days). The max "
@@ -4817,7 +4911,8 @@ TASKS = {
      F("Max messages to restore", "max", default="100"),
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)]),
   T("Mark messages as spam (DESTRUCTIVE)",
-    "Moves every message that matches a Gmail query into Spam.",
+    "Moves every message that matches a Gmail query into Spam. Gmail deletes "
+    "messages that have been in Spam for 30 days.",
     "user {email} spam messages query {mailquery:from:subject:msgid:more} max_to_spam {max} {doit}",
     [F("Mailbox", "email"),
      *_mail_fields(),
@@ -5330,14 +5425,18 @@ TASKS = {
     [F("User email", "email"), F("Calendar ID", "cal"),
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)]),
   T("List a user's calendars (CSV/Sheet)",
-    "Prints the calendars in a user's calendar list.",
-    "user {email} print calendars [{owned}] {todrive}",
+    "Prints the calendars in a user's calendar list. Calendars the user has "
+    "hidden are left out unless you include them - there can be hundreds "
+    "(old Classroom calendars, for example).",
+    "user {email} print calendars [{owned}] [{hidden}] {todrive}",
     [F("User email", "email"),
      F("Which calendars (optional)", "owned", False, default="All they can see",
        valuemap={"All they can see": "",
                  "Only secondary calendars they own (GAM 7.46.08+)": "ownedsecondary",
                  "Only calendars from our organization (GAM 7.48.15+)":
                      "showownorganizationonly"}),
+     F("Calendars the user has hidden", "hidden", False, default="Leave them out",
+       valuemap={"Leave them out": "", "Include them": "showhidden"}),
      *_out(),
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)]),
   # --- A user's own (secondary) calendars ---
@@ -5482,7 +5581,9 @@ TASKS = {
     "it does not go to Trash). Only the Drives that actually have the file are "
     "touched. Built to pull a malicious file out of the whole domain. By NAME "
     "finds every separate copy (each user's own file); by ID targets one "
-    "specific file. Evidence is saved to a timestamped folder under Logs.",
+    "specific file. Copies in the trash are found too, because their owner "
+    "could restore them. Files in Shared Drives are NOT searched. Evidence is "
+    "saved to a timestamped folder under Logs.",
     "",
     [F("Find by", "findby", valuemap={"File name": "name", "File ID": "id"}),
      F("File name, or file ID", "fileref"),
@@ -5690,7 +5791,8 @@ TASKS = {
      F("Which version (revision ID; blank = the current version)", "revision", False),
      F("Extra arguments (advanced, e.g. targetfolder C:\\path)", "extra", False, rawappend=True)]),
   T("Delete a file/folder (DESTRUCTIVE)",
-    "Sends a file/folder to the owner's Drive trash (recoverable). Add  purge  "
+    "Sends a file/folder to the owner's Drive trash (recoverable). A folder "
+    "takes everything in it along. Add  purge  "
     "in the advanced box to delete it permanently instead.",
     "user {email} delete drivefile {fileid}",
     [F("File owner", "email"), F("File/folder ID", "fileid"),
@@ -5755,12 +5857,17 @@ TASKS = {
      *_out(),
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)]),
   T("Delete old file revisions (DESTRUCTIVE)",
-    "Permanently removes old versions (revisions) of a file to reclaim space - "
-    "the current version is never removed. Pick which revisions to delete, e.g. "
-    "'All except the newest N' with 5 keeps only the 5 newest. Run 'List a "
-    "file's revisions' first to see what is there. (Before v2.40 this task "
-    "only previewed and never deleted - it was missing GAM's 'doit'.)",
-    "user {email} delete filerevisions {fileid} select {seltype} {selval} {doit}",
+    "Permanently removes old versions (revisions) of a file to reclaim space, "
+    "e.g. 'All except the newest N' with 5 keeps only the 5 newest. Run 'List "
+    "a file's revisions' first to see what is there. Type how many you expect "
+    "to delete: if more are found, nothing is deleted and GAM names the "
+    "number. WARNING: 'The newest N', 'All except the oldest N' and "
+    "'Everything after' include the CURRENT version of the file. Google "
+    "allows this for files such as PDFs, pictures and videos, not for Google "
+    "Docs, Sheets and Slides.",
+    # 3.20: without max_to_delete GAM deletes ONE revision at most.
+    "user {email} delete filerevisions {fileid} select {seltype} {selval} "
+    "max_to_delete {maxrevs} {doit}",
     [F("File owner", "email"), F("File ID", "fileid"),
      F("Delete which revisions", "seltype", valuemap={
        "All except the newest N (keep N newest)": "allexceptlast",
@@ -5771,13 +5878,15 @@ TASKS = {
        "Everything after a date/time": "after",
        "One revision by its ID": "id"}),
      F("N, date/time (e.g. 2026-01-01), or revision ID", "selval"),
-     F("Extra arguments (advanced, e.g. max_to_delete 20)", "extra", False,
+     dict(F("How many revisions at most", "maxrevs"), wholenumber=True),
+     F("Extra arguments (advanced, optional)", "extra", False,
        rawappend=True)],
     destructive=True),
   T("Show a user's folder tree (CSV/Sheet)",
-    "Prints a user's Drive folder hierarchy.",
-    "user {email} print filetree {todrive}",
-    [F("User email", "email"),
+    "Prints a user's Drive folder hierarchy. Files that other people put in "
+    "these folders are listed only with 'Everybody's files'.",
+    "user {email} print filetree [{whose}] {todrive}",
+    [F("User email", "email"), _whose_files_field(),
      *_out(),
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)]),
   T("Who owns this file? (by ID) - CSV/Sheet",
@@ -5862,12 +5971,13 @@ TASKS = {
     [*_out(),
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)]),
   T("How big is a folder? (disk usage) - CSV/Sheet",
-    "Reports the total size of a folder and everything inside it, in a user's "
-    "Drive - useful for finding what is eating a user's storage. Enter the "
-    "folder's ID (from its URL).",
-    "user {email} print diskusage {fileid} {todrive}",
+    "Reports the size of a folder and of the folders inside it, in a user's "
+    "Drive - useful for finding what is eating a user's storage. Files that "
+    "other people put in the folder use THEIR storage and are counted only "
+    "with 'Everybody's files'. Enter the folder's ID (from its URL).",
+    "user {email} print diskusage {fileid} [{whose}] {todrive}",
     [F("Folder owner (whose Drive to look in)", "email"),
-     F("Folder ID (from the folder's URL)", "fileid"),
+     F("Folder ID (from the folder's URL)", "fileid"), _whose_files_field(),
      *_out(),
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)]),
   T("Show a user's Drive settings - CSV/Sheet",
@@ -5920,37 +6030,47 @@ TASKS = {
   T("Trash files matching a query (from a user's Drive) (DESTRUCTIVE)",
     "Moves every file matching a Drive query into the user's trash (recoverable "
     "until the trash is emptied). Use it to clean up in bulk - e.g. old exports. "
-    "ALWAYS test the query with 'Find files (query)' first. To delete "
-    "PERMANENTLY instead, put  purge  in place of the default in the advanced "
-    "box (replace 'trash').",
-    "user {email} delete drivefile query {query} trash",
+    "ALWAYS test the query with 'List a user's files' first: it shows the files "
+    "the person owns, and only those are trashed. To delete PERMANENTLY instead, "
+    "change the last word of the command from trash to purge.",
+    "user {email} delete drivefile query {ownquery:query:whose} trash",
     [F("File owner", "email"),
      F("Drive query e.g. name contains 'Old Export'", "query"),
+     _whose_files_box(),
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)],
     destructive=True),
   T("Bulk SHARE files matching a query (add a person)",
-    "Grants one person access to EVERY file in a user's Drive that matches a "
+    "Grants one person access to EVERY file a user owns that matches a "
     "query - e.g. give a co-teacher reader access to all files in a project "
-    "folder. Test the query with 'Find files (query)' first.",
-    "user {owner} add drivefileacl query {query} user {who} role {role}",
+    "folder. Test the query with 'List a user's files' first. Files that other "
+    "people shared with the user are left alone (3.20), unless you choose them "
+    "in 'Whose files'.",
+    "user {owner} add drivefileacl query {ownquery:query:whose} user {who} role {role}",
     [F("File owner (whose Drive)", "owner"),
      F("Drive query e.g. 'FOLDER_ID' in parents", "query"),
+     _whose_files_box(),
      F("Person to give access", "who"),
      F("Access level", "role", valuemap={"Viewer (read)": "reader",
        "Commenter": "commenter", "Editor (write)": "writer"}),
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)]),
   T("Bulk UNSHARE files matching a query (remove a person) (DESTRUCTIVE)",
-    "Removes one person's access from EVERY file in a user's Drive that matches "
-    "a query - e.g. pull a departing collaborator off all of a project's files.",
-    "user {owner} delete drivefileacl query {query} {who}",
+    "Removes one person's access from EVERY file a user owns that matches "
+    "a query - e.g. pull a departing collaborator off all of a project's files. "
+    "Test the query with 'List a user's files' first. Files that other people "
+    "shared with the user are left alone (3.20), unless you choose them in "
+    "'Whose files'.",
+    "user {owner} delete drivefileacl query {ownquery:query:whose} {who}",
     [F("File owner (whose Drive)", "owner"),
      F("Drive query e.g. 'FOLDER_ID' in parents", "query"),
+     _whose_files_box(),
      F("Person whose access to remove", "who"),
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)],
     destructive=True),
   T("Delete empty folders in a user's Drive (cleanup) (DESTRUCTIVE)",
-    "Removes folders that contain no files from a user's Drive - tidies up "
-    "after files are moved out. Use 'Find empty folders' first to preview.",
+    "Deletes the folders without files in a user's Drive - tidies up after files "
+    "are moved out. The folders are deleted for good: they do NOT go to the trash. "
+    "A folder someone made for later use is empty too, so look at 'Find empty "
+    "folders' first.",
     "user {email} delete emptydrivefolders",
     [F("User email", "email"),
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)],
@@ -5980,8 +6100,10 @@ TASKS = {
      F("Drive query e.g. trashed = true and name contains 'Budget'", "query"),
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)]),
   T("Permanently purge a trashed file (DESTRUCTIVE)",
-    "Permanently deletes a file that is already in the owner's trash. It "
-    "cannot be recovered afterward.",
+    "Permanently deletes a file, for example one that is in the owner's trash. It "
+    "cannot be recovered afterward. GAM does not check that the file is in the trash: "
+    "any file whose ID you enter is deleted for good right away, and a folder takes "
+    "everything in it along.",
     "user {email} purge drivefile {fileid}",
     [F("File owner", "email"), F("File ID (from its URL)", "fileid"),
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)],
@@ -6194,7 +6316,7 @@ TASKS = {
   T("Move a user's Drive INTO a NEW Shared Drive (workflow)",
     "Offboarding helper: creates a NEW Shared Drive, moves the old user's "
     "My Drive contents into it, hands management to the new user, then "
-    "removes the temporary access. Designed for a SUSPENDED user - it "
+    "removes the old user's access. Designed for a SUSPENDED user - it "
     "unsuspends them for the move and re-suspends them at the end. Needs an "
     "admin account. (Ported from the Move-UserDrive-to-SharedDrive batch.) "
     "Optionally REMOVE the files' old sharing, so only the Shared Drive's "
@@ -6872,10 +6994,15 @@ TASKS = {
   T("List messages in a Chat space - CSV/Sheet",
     "Prints the messages in a space, read as a user who is a MEMBER of it "
     "(discovery / records requests). Optional date range e.g. start "
-    "2027-01-01 end 2027-01-31 in the advanced box.",
-    "user {email} print chatmessages {space} {todrive}",
+    "2027-01-01 end 2027-01-31 in the advanced box. Google never gives the "
+    "text of a deleted message, only that it was there and when it was "
+    "deleted.",
+    "user {email} print chatmessages {space} [{deleted}] {todrive}",
     [F("User email (a member of the space)", "email"),
-     F("Space e.g. spaces/AAAAxxxx", "space"), *_out(),
+     F("Space e.g. spaces/AAAAxxxx", "space"),
+     F("Deleted messages", "deleted", False, default="Show that they were deleted",
+       valuemap={"Show that they were deleted": "showdeleted", "Leave them out": ""}),
+     *_out(),
      F("Extra arguments (advanced, e.g. start 2027-01-01)", "extra", False,
        rawappend=True)]),
   T("Search a user's Chat messages - CSV/Sheet",
@@ -7015,9 +7142,15 @@ TASKS = {
  "Google Tasks & Keep": [
   T("List a user's Google Tasks - CSV/Sheet",
     "Prints the to-do items in a user's Google Tasks. Occasionally useful when "
-    "recovering or reviewing what a departing user had tracked.",
-    "user {email} print tasks {todrive}",
+    "recovering or reviewing what a departing user had tracked. Tasks that "
+    "were assigned to the user from Google Docs or Chat are NOT in the list: "
+    "GAM has no option for them.",
+    "user {email} print tasks [{hidden}] {todrive}",
+    # 3.20: Google hides tasks that were completed in its own apps.
     [F("User email", "email"),
+     F("Tasks that are done", "hidden", False, default="Include them",
+       valuemap={"Include them": "showhidden",
+                 "Leave out those completed in Google's own apps": ""}),
      *_out(),
      F("Extra arguments (advanced, e.g. tasklists <id>)", "extra", False,
        rawappend=True)]),
@@ -7216,7 +7349,9 @@ TASKS = {
  ],
  "Licenses": [
   _license_holder_task(),                         # 2.88 (Ross's GetLicenseHolders)
-  T("Show license counts", "Domain totals by SKU.", "show licenses",
+  T("Show license counts",
+    "Domain totals by SKU. GAM reads every license to count them, and Google limits "
+    "how fast it may ask, so a large domain takes several minutes.", "show licenses",
     [F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)]),
   T("List available license SKUs (names GAM accepts)",
     "Lists the license product/SKU names GAM recognizes for your account - the "
@@ -7270,14 +7405,14 @@ TASKS = {
     "Assigns the same license to every user in the chosen scope - e.g. give "
     "Education Plus to all students in an OU. Enter a license NAME or SKU.",
     "{userscope:usertype:userval} add license {license:sku} {dryrun}",
-    [*_user_scope(),
+    [*_user_scope("both"),
      F("License name or SKU", "sku"),
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)]),
   T("BULK: remove a license from many users (DESTRUCTIVE)",
     "Removes the same license from every user in the chosen scope. Enter a "
     "license NAME or SKU.",
     "{userscope:usertype:userval} delete license {license:sku} {dryrun}",
-    [*_user_scope(),
+    [*_user_scope("both"),
      F("License name or SKU", "sku"),
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)],
     destructive=True),
@@ -7286,7 +7421,7 @@ TASKS = {
     "upgrade a grade from Education Fundamentals to Education Plus. Enter both "
     "as a license NAME or SKU.",
     "{userscope:usertype:userval} update license {license:newsku} from {license:oldsku} {dryrun}",
-    [*_user_scope(),
+    [*_user_scope("both"),
      F("NEW license name or SKU", "newsku"),
      F("OLD license name or SKU (being replaced)", "oldsku"),
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)],
@@ -7294,10 +7429,12 @@ TASKS = {
   T("BULK: sync a license - exact match (DESTRUCTIVE)",
     "Makes EXACTLY the users in the chosen scope hold a license: users in the "
     "scope without it get it, and users OUTSIDE the scope who have it lose it. "
+    "'ALL users (suspended accounts are left out)' takes the license away from "
+    "every suspended account. "
     "Add  preview  in the advanced box to see the changes first, or  addonly "
     " /  removeonly  to do only half. Enter a license NAME or SKU.",
     "{userscope:usertype:userval} sync license {license:sku} {dryrun}",
-    [*_user_scope(), F("License name or SKU", "sku"),
+    [*_user_scope("both"), F("License name or SKU", "sku"),
      F("Extra arguments (advanced, e.g. preview)", "extra", False,
        rawappend=True)],
     destructive=True),
@@ -7797,9 +7934,10 @@ TASKS = {
     "Removes an auto-collected 'Other contact' matching an email from EVERY "
     "user (or a narrower scope) - for example, scrub a fraudulent or spoofed "
     "address so it stops auto-completing in everyone's Compose box after a "
-    "phishing incident. Matches by an email pattern. Default scope is ALL "
-    "users.",
-    "{mailscope:scopetype:scopeval} delete othercontacts emailmatchpattern {pattern}",
+    "phishing incident. A complete address matches only that address (3.20); "
+    "anything else is used as a pattern, e.g. .*@baddomain[.]com for a whole "
+    "domain. Default scope is ALL users.",
+    "{mailscope:scopetype:scopeval} delete othercontacts emailmatchpattern {pattern!address}",
     [F("Email to remove e.g. fakeuser@baddomain.com", "pattern"),
      F("Scope", "scopetype", valuemap={"All users": "all",
        "Specific domain(s)": "domains", "An OU and its sub-OUs": "ou_and_children",
@@ -7905,9 +8043,14 @@ TASKS = {
   T("List admin role assignments",
     "Prints who is assigned which admin role and at what scope. Temporary "
     "roles show their end time in the expirationDetails.expireTime column "
-    "(GAM shows it in gam.cfg's time zone - UTC unless you changed it).",
-    "print admins {todrive}",
-    [*_out(),
+    "(GAM shows it in gam.cfg's time zone - UTC unless you changed it). When a "
+    "role is given to a group, each person in it is listed, with the group in "
+    "the assignedToGroup column.",
+    "print admins [{groups}] {todrive}",
+    [F("Roles given to a group", "groups", False, default="List each person in the group",
+       valuemap={"List each person in the group": "recursive",
+                 "Show only the group": ""}),
+     *_out(),
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)]),
   # 2.98 (10-28-2026): built from what GAM 7.49.02 printed live (read-only).
   T(ADMIN_REVIEW_NAME,
@@ -8643,11 +8786,14 @@ TASKS = {
   T("Show security & admin alerts - CSV/Sheet",
     "Prints the alerts Google raised for the domain (suspicious logins, leaked "
     "passwords, malware/phishing, device compromise, and more) - the same "
-    "alerts shown in the Admin console Alert Center. Narrow them in the advanced "
-    "box, e.g.  filter \"createTime >= 2026-09-01T00:00:00Z\"  (see the GAM "
-    "wiki for filter fields).",
-    "print alerts {todrive}",
-    [*_out(),
+    "alerts shown in the Admin console Alert Center. Give a date: without one GAM "
+    "gets every alert Google still has, which can take several minutes with "
+    "nothing on the screen.",
+    # 3.20: Google refuses the date without quotes around it. GAM turns the
+    # single quotes into the double quotes Google wants.
+    "print alerts [filter createTime>='{since!isodate}T00:00:00Z'] {todrive}",
+    [F("Raised since (optional, YYYY-MM-DD or MM-DD-YYYY)", "since", False),
+     *_out(),
      F("Extra arguments (advanced, optional)", "extra", False, rawappend=True)]),
   T("2-Step Verification (2SV) enrollment report - CSV/Sheet",
     "Lists every user with whether 2-Step Verification is ENROLLED and whether "
@@ -9125,9 +9271,10 @@ TASKS = {
     "from/to/subject/message-id/date. Read-only. Default scope is ALL "
     "mailboxes; narrow it with the Search scope box (a domain, an OU + its "
     "sub-OUs, or a group) to run faster. Fill in the sender, the subject "
-    "words and/or the Message-ID - GAMGUI writes the Gmail search for you.",
-    "[config num_threads {threads}] {mailscope:scopetype:scopeval} print messages query {mailquery:from:subject:msgid:more} headers from,to,subject,message-id,date",
-    [*_mail_fields(),
+    "words and/or the Message-ID - GAMGUI writes the Gmail search for you. "
+    "It also looks in Spam and Trash, as Delete from mailboxes does.",
+    "[config num_threads {threads}] {mailscope:scopetype:scopeval} print messages query {mailquery:from:subject:msgid:more} [{spamtrash}] headers from,to,subject,message-id,date",
+    [*_mail_fields(), _spam_trash_field(),
      F("Search scope", "scopetype", valuemap={"All mailboxes": "all",
        "Specific domain(s)": "domains", "An OU and its sub-OUs": "ou_and_children",
        "A group": "group"}),
@@ -13060,7 +13207,10 @@ def admin_review_steps(values, folder, stamp):
              "delegated": os.path.join(folder, "AdminReview-delegated-raw-%s.csv" % stamp),
              "report": os.path.join(folder, "AdminRoleReview-%s.csv" % stamp)}
     return [("Every admin role assignment",
-             _redirect(files["admins"]) + ["print", "admins"]),
+             # 3.20: 'recursive' = one row for each person in a group that has a
+             # role (assignedToUser AND assignedToGroup). Without it these
+             # administrators were not in the review at all.
+             _redirect(files["admins"]) + ["print", "admins", "recursive"]),
             ("Super admins - suspended, 2-Step Verification, last sign-in",
              _redirect(files["super"]) + ["print", "users", "query", "isAdmin=true",
                                           "fields", ADMIN_REVIEW_USER_FIELDS]),
@@ -13094,6 +13244,9 @@ def admin_review_report(assignments, users, days, today=None):
     yes = lambda v: (v or "").strip().lower() == "true"
     rows, held = [], {}
     for a in assignments:
+        # 3.20: the group this person has the role through ("" = directly).
+        group = (a.get("assignedToGroup") or "").strip()
+        via = group if a.get("assignedToUser") or yes(a.get("assignedToUnknown")) else ""
         if yes(a.get("assignedToUnknown")):
             kind, who = "unknown", (a.get("assignedTo") or "").strip()
         elif a.get("assignedToUser"):
@@ -13112,8 +13265,13 @@ def admin_review_report(assignments, users, days, today=None):
                "expires": expires, "suspended": "", "twoStepEnrolled": "",
                "twoStepEnforced": "", "lastSignIn": "", "notes": ""}
         notes = []
+        if via:
+            notes.append("through the group " + via)
+        if kind == "group":
+            notes.append("GAM found no people in this group")
         if kind == "unknown":
-            notes.append("the account no longer exists - remove this assignment")
+            notes.append("GAM does not know this group member - perhaps from outside"
+                         if via else "the account no longer exists - remove this assignment")
         u = people.get(who.lower()) if kind == "user" else None
         if u is not None:
             row["suspended"] = "yes" if yes(u.get("suspended")) else "no"
@@ -13141,8 +13299,13 @@ def admin_review_report(assignments, users, days, today=None):
     supers = sorted({r["assignedTo"].lower() for r in rows
                      if r["role"] == "Super Admin" and r["type"] == "user"
                      and r["suspended"] != "yes"})
+    persons = [r for r in rows if r["type"] == "user"]
+    grouped = {r["assignedTo"].lower() for r in persons if "through the group " in r["notes"]}
+    direct = {r["assignedTo"].lower() for r in persons if "through the group " not in r["notes"]}
     lines = ["%d role assignments, %d holders (people, groups, service accounts)."
-             % (len(rows), len(held)),
+             % (len(rows), len(held))
+             + (" %d people have a role through a group, %d of them ONLY through a group."
+                % (len(grouped), len(grouped - direct)) if grouped else ""),
              "Super admins (people, not suspended): %d" % len(supers)
              + ("  - Google recommends at least two, so one is left if the other is "
                 "locked out." if len(supers) < 2 else "")]
@@ -13154,7 +13317,7 @@ def admin_review_report(assignments, users, days, today=None):
             email, " (SUPER ADMIN)" if email.lower() in supers else ""))
     for email in sorted({r["assignedTo"] for r in rows if r["suspended"] == "yes"}):
         lines.append("NOTE: %s is suspended but still holds a role." % email)
-    gone = sum(1 for r in rows if r["type"] == "unknown")
+    gone = sum(1 for r in rows if "no longer exists" in r["notes"])
     if gone:
         lines.append("NOTE: %d assignment(s) belong to an account that no longer exists."
                      % gone)
@@ -13840,7 +14003,7 @@ def ou_counts_report(ou_rows, user_rows, cros_rows, what="both"):
 
 def user_scope_argv(values, typekey="usertype", valkey="userval"):
     # The {userscope:...} token as argv (the same words build_command makes).
-    utype = (values.get(typekey) or "").strip() or "all"
+    utype = (values.get(typekey) or "").strip()
     uval = (values.get(valkey) or "").strip()
     word = {"all": "all", "ou": "ou", "ou_children": "ou_and_children", "group": "group",
             "query": "query", "csv": "csvfile", "user": "user"}.get(utype)
@@ -13996,9 +14159,10 @@ def _sd_unshare_plan(rows, mode):
 # SECTION: Retire Chromebooks - powerwash, then deprovision (2.76)
 # =============================================================================
 # From the GAM Public Chat (08-12-2026): admins who retire hundreds of
-# Chromebooks a summer send remote_powerwash and THEN deprovision; devices
-# that are off powerwash when they next come online. A deprovisioned device
-# no longer takes commands, so the order matters.
+# Chromebooks a summer send remote_powerwash and THEN deprovision. A
+# deprovisioned device no longer takes commands, so the order matters. (Not
+# known: whether a device that is off still wipes itself later. Google's help
+# says only that a device must be managed to be wiped remotely.)
 # 3.00 (Gabe's 77-device run 10-30-2026: 2 devices answered "Cannot issue a
 # new command, while there are commands still pending", GAM exited 50 and
 # NOTHING was deprovisioned - and running it again is refused the same way
@@ -14011,6 +14175,9 @@ RETIRE_POWERWASH = ("{crosscope:crostype:crosval} issuecommand command remote_po
 RETIRE_DEPROVISION = ["update", "action", "deprovision_retiring_device",
                       "acknowledge_device_touch_requirement"]
 RETIRE_RESULTS_PLACEHOLDER = "<the devices that accepted the powerwash>.csv"
+# 3.20: GAM refuses to deprovision more than ONE device without maxtodeprov
+# (max_to_deprov, since GAM 7.43.05). run_retire puts the real number here.
+RETIRE_COUNT_PLACEHOLDER = "<how many accepted it>"
 
 
 def retire_plan(task, values, results_path=RETIRE_RESULTS_PLACEHOLDER):
@@ -14029,7 +14196,8 @@ def retire_plan(task, values, results_path=RETIRE_RESULTS_PLACEHOLDER):
         raise ValueError(error)
     return [("Powerwash (wipe) the devices", _redirect(results_path) + argv),
             ("Deprovision (retire) the devices whose powerwash Google accepted",
-             ["croscsvfile", results_path + ":deviceId"] + RETIRE_DEPROVISION)]
+             ["croscsvfile", results_path + ":deviceId"] + RETIRE_DEPROVISION
+             + ["maxtodeprov", RETIRE_COUNT_PLACEHOLDER])]
 
 
 # =============================================================================
@@ -14624,6 +14792,14 @@ def _sh_dq(text):
     return text
 
 
+# What a problem line of GAM looks like, for FINDSTR (.bat) and grep -E (.sh): the
+# same lines as PROBLEM_LINE. 3.20: a saved script counts them, because GAM ends with
+# exit code 0 after a run over a list even when every row failed.
+_BAT_PROBLEMS = (r'/C:" Failed:" /C:", Not [A-Z][a-z]*ed" /C:"^ *ERROR:" '
+                 r'/C:"Service/App not enabled" /C:", Does not exist"')
+_SH_PROBLEMS = (r" Failed:|, Not [A-Z][a-z]+ed|^ *ERROR:|Service/App not enabled|, Does not exist")
+
+
 def make_bat_script(argv, gam_path, script_name, title, version, today,
                     cfg_dir=""):
     # Returns the text of a Windows batch file (CRLF line endings) that runs
@@ -14661,6 +14837,8 @@ def make_bat_script(argv, gam_path, script_name, title, version, today,
         ":: Notes:",
         "::   Output and a start/end line with the exit code are appended to",
         "::   Logs\\" + name + ".log next to this script. Exit code = GAM's.",
+        "::   GAM's exit code can be 0 when rows of a list failed, so this script",
+        "::   also counts the lines that report a problem and notes the number.",
         ":: " + "=" * 77,
         "",
         ":INIT",
@@ -14694,6 +14872,8 @@ def make_bat_script(argv, gam_path, script_name, title, version, today,
         ":MAIN",
         "CALL :STAMP",
         '>>"%LOG%" ECHO [%STAMP%] START ' + what,
+        ":: Problem lines already in the log from earlier runs.",
+        "CALL :PROBLEMS BEFORE",
         ":: The GAM command, exactly as built in GAMGUI. The log redirection",
         ":: comes FIRST on purpose: an argument with an odd number of quotes",
         ":: would otherwise make cmd.exe read a redirection at the END of the",
@@ -14701,9 +14881,14 @@ def make_bat_script(argv, gam_path, script_name, title, version, today,
         '>>"%LOG%" 2>&1 "%GAM%" ' + cmd_line_for_bat(argv),
         'SET "RC=%ERRORLEVEL%"',
         "CALL :STAMP",
+        ":: The new problem lines = all of them now, less the ones from before.",
+        "CALL :PROBLEMS AFTER",
+        "SET /A BAD=AFTER-BEFORE",
         '>>"%LOG%" ECHO [%STAMP%] END exit code %RC%',
+        'IF %BAD% GTR 0 >>"%LOG%" ECHO [%STAMP%] NOT EVERYTHING WORKED: %BAD% line(s) above report a problem',
+        'IF %BAD% GTR 0 ECHO NOT EVERYTHING WORKED: %BAD% line(s) report a problem - see "%LOG%"',
         'IF NOT "%RC%"=="0" ECHO GAM finished with exit code %RC% - see "%LOG%"',
-        'IF "%RC%"=="0" ECHO Done - output is in "%LOG%"',
+        'IF "%RC%"=="0" IF %BAD% LEQ 0 ECHO Done - output is in "%LOG%"',
         "ENDLOCAL & EXIT /B %RC%",
         "",
         ":NOGAM",
@@ -14723,6 +14908,17 @@ def make_bat_script(argv, gam_path, script_name, title, version, today,
             "",
         ]
     lines += [
+        ":PROBLEMS",
+        ":: Sets the variable named in the first argument to the number of lines in",
+        ":: the log that report a problem.",
+        'SET "%~1=0"',
+        'IF NOT EXIST "%LOG%" GOTO :EOF',
+        ":: Full paths on purpose: with Git or Cygwin on this PC, a plain FIND can be",
+        ":: the Unix program of that name, which would search the whole drive.",
+        "FOR /F %%N IN ('%SystemRoot%\\System32\\findstr.exe /R " + _BAT_PROBLEMS
+        + " \"%LOG%\" ^| %SystemRoot%\\System32\\find.exe /C /V \"\"') DO SET \"%~1=%%N\"",
+        "GOTO :EOF",
+        "",
         ":STAMP",
         ":: Sets STAMP to the current date/time as MM-DD-YYYY HH:MM:SS (the",
         ":: format does not depend on the PC's regional settings).",
@@ -14753,7 +14949,8 @@ def make_sh_script(argv, gam_path, script_name, title, version, today,
         "# Purpose:  " + what,
         "# Usage:    ./" + name + ".sh   (or schedule it with cron)",
         "# Notes:    Output + start/end lines go to Logs/" + name + ".log next",
-        "#           to this script. Exit code = GAM's.",
+        "#           to this script. Exit code = GAM's. GAM's exit code can be 0",
+        "#           when rows of a list failed, so the problem lines are counted.",
         "# " + "=" * 77,
         "set -u",
         "# Where gam lives - change this if GAM is installed elsewhere.",
@@ -14787,9 +14984,17 @@ def make_sh_script(argv, gam_path, script_name, title, version, today,
         ]
     lines += [
         'echo "[$(date \'+%m-%d-%Y %H:%M:%S\')] START ' + what + '" >> "$LOG"',
+        "# Lines in the log that report a problem, from earlier runs.",
+        "PROBLEMS='" + _SH_PROBLEMS + "'",
+        'BEFORE=$(grep -cE "$PROBLEMS" "$LOG")',
         '"$GAM" ' + " ".join(shlex.quote(a) for a in argv) + ' >> "$LOG" 2>&1',
         "RC=$?",
+        'BAD=$(( $(grep -cE "$PROBLEMS" "$LOG") - BEFORE ))',
         'echo "[$(date \'+%m-%d-%Y %H:%M:%S\')] END exit code $RC" >> "$LOG"',
+        'if [ "$BAD" -gt 0 ]; then',
+        '    echo "[$(date \'+%m-%d-%Y %H:%M:%S\')] NOT EVERYTHING WORKED: $BAD line(s) above report a problem" >> "$LOG"',
+        '    echo "NOT EVERYTHING WORKED: $BAD line(s) report a problem - see $LOG"',
+        "fi",
         'exit "$RC"',
         "",
     ]
@@ -15200,15 +15405,210 @@ def broad_target_warning(argv, gam_version=""):
     return ""
 
 
+# --- Chromebook serial numbers: whole ones only (3.20) ----------------------------
+# GAM looks a serial number up with Google's search 'id:<text>', which finds
+# every Chromebook whose serial number STARTS WITH the text. A serial that lost
+# its last character (a bad paste, a cut-off cell) can match dozens of devices,
+# and 'cros_sn <it> issuecommand command remote_powerwash doit' erases them all.
+# So a command that CHANGES Chromebooks by serial number is preceded by a
+# read-only look-up, and is not run unless every device found has exactly one of
+# the serial numbers that were given. Both front ends use these two functions.
+SN_SELECTORS = {"crossn", "croscsvfilesn", "croscsvsn", "crosfilesn"}
+# The words that can follow the selector: what is done with the devices.
+SN_READ_VERBS = {"print", "show", "info", "getcommand", "get", "list", "check"}
+SN_VERBS = SN_READ_VERBS | {"update", "issuecommand", "quickcrosmove", "nobatchupdate",
+                            "actionbatchsize", "add", "sync", "delete", "remove"}
+SN_LOOKUP = ["print", "cros", "fields", "serialnumber"]
+
+
+def _split_meta(argv):
+    # GAM's leading select / config / redirect words -> (the select and config
+    # words to keep, the command). A redirect is dropped: the look-up must not
+    # write into the file the real command writes to.
+    words = [str(a).lower() for a in argv]
+    starts = {"select", "config", "redirect"}
+    # config and redirect take a varying number of words, so each part runs
+    # until the next part or the command itself.
+    commands = SN_VERBS | {"csv", "loop", "create", "move", "cros"}
+    keep, i = [], 0
+    while i < len(words) and words[i] in starts:
+        j = i + (3 if words[i] == "redirect" else 2)
+        while j < len(words) and words[j] not in starts | commands \
+                and words[j].replace("_", "") not in SN_SELECTORS:
+            j += 1
+        if words[i] != "redirect":
+            keep += [a for a in argv[i:j] if str(a).lower() not in ("save", "verify")]
+        i = j
+    return keep, list(argv[i:])
+
+
+def _serial_selector(argv):
+    # Where a CHANGING command names serial numbers: (keep, loop, rest, at, end) -
+    # the select / config words, the 'csv <file> ...' words of a loop, the command
+    # itself, and the selector rest[at:end]. None when it needs no look-up.
+    keep, rest = _split_meta(argv)
+    loop = []
+    if rest and str(rest[0]).lower() in ("csv", "loop"):
+        gam = next((i for i, a in enumerate(rest) if i > 1 and str(a).lower() == "gam"), 0)
+        if not gam:
+            return None
+        loop = rest[:gam]
+        inner_keep, rest = _split_meta(rest[gam + 1:])
+        keep = keep + inner_keep
+    words = [str(a).lower().replace("_", "") for a in rest]
+    at = next((i for i, w in enumerate(words) if w in SN_SELECTORS), -1)
+    if at < 0 or at + 1 >= len(rest):
+        return None
+    if words[at] == "crossn":
+        end = at + 2
+    else:                                    # a file: its options run to the verb
+        end = next((i for i in range(at + 2, len(words)) if words[i] in SN_VERBS), len(words))
+    verb = words[0] if at else (words[end] if end < len(words) else "")
+    return None if verb in SN_READ_VERBS else (keep, loop, rest, at, end)
+
+
+def serial_check_argv(argv):
+    # The read-only look-up that must come before this command, or [] when it
+    # needs none (it changes nothing, or does not name serial numbers).
+    spot = _serial_selector(argv)
+    if not spot:
+        return []
+    keep, loop, rest, at, end = spot
+    selector = rest[at:end]
+    show = ["config", "show_gettings", "true"]    # GAM's 'Getting ... (id:X)' lines
+    if loop and "~" in "".join(str(a) for a in selector):
+        column = re.fullmatch(r"~~([^~:]+)~~|~([^~:]+)", str(selector[1]))
+        options = {str(a).lower() for a in loop[2:]}
+        if str(rest[at]).lower().replace("_", "") == "crossn" and column and not options & {"maxrows", "skiprows", "showcmds"} \
+                and ":" not in re.sub(r"^[A-Za-z]:", "", str(loop[1])):
+            # One GAM run for the whole file instead of one per row.
+            selector = ["croscsvfile_sn", loop[1] + ":" + (column.group(1) or column.group(2))]
+            return keep + show + selector + loop[2:] + SN_LOOKUP
+        return loop + ["gam"] + keep + show + selector + SN_LOOKUP
+    return keep + show + selector + SN_LOOKUP
+
+
+def _lookup_rows(output):
+    # The look-up's (serial numbers asked for, [(device ID, serial number)]).
+    asked, found = [], []
+    for line in output.splitlines():
+        query = re.search(r"that match query \(id:(.*?)\), may take", line)
+        if query:
+            asked.append(query.group(1).strip())
+            continue
+        row = re.fullmatch(r"([0-9a-fA-F-]{30,}),\"?([^\",]*)\"?", line.strip())
+        if row:
+            found.append((row.group(1), row.group(2).strip()))
+    return asked, found
+
+
+def serial_checked_argv(argv, output):
+    # The command to run after a clean look-up: the same one, for the device IDs
+    # whose serial number is exactly one that was asked for - GAM need not look
+    # them up again. Left as it is for a loop (each row has its own values) and
+    # for a list too long for a command line.
+    spot = _serial_selector(argv)
+    asked, found = _lookup_rows(output)
+    whole = {a.upper() for a in asked}
+    ids = ",".join(dict.fromkeys(dev for dev, sn in found if sn.upper() in whole))
+    if not spot or spot[1] or not ids or len(ids) > 20000:
+        return list(argv)
+    _keep, _loop, rest, at, end = spot
+    start = len(argv) - len(rest) + at
+    # 'update cros <ID>' names the devices without the word cros before the ID.
+    named = at > 0 and str(rest[at - 1]).lower() in ("cros", "croses")
+    return list(argv[:start]) + ([ids] if named else ["cros", ids]) + list(rest[end:])
+
+
+def serial_check_result(output, code, argv=()):
+    # What the look-up found -> (run the command?, text to show). argv: the
+    # command; when it can run by device ID, a WHOLE serial number that another
+    # one starts with is fine - the other device is simply not part of it.
+    asked, found = _lookup_rows(output)
+    if code != 0:
+        return False, ("NOT RUN - nothing was changed. The serial numbers could not be "
+                       "looked up first (GAM's message is above).")
+    asked = list(dict.fromkeys(asked))
+    if not asked:
+        return False, ("NOT RUN - nothing was changed. GAM found no serial number to look up. "
+                       "Check that the box, or the column of the file, is not empty.")
+    whole = {a.upper() for a in asked}
+    devices = {dev: sn for dev, sn in found}
+    others = {dev: sn for dev, sn in devices.items() if sn.upper() not in whole}
+    have = {sn.upper() for sn in devices.values()}
+    by_id = bool(argv) and serial_checked_argv(argv, output) != list(argv)
+    cut_off = [a for a in asked if a.upper() not in have
+               and any(sn.upper().startswith(a.upper()) for sn in others.values())]
+    left_alone = 0
+    if others and by_id and not cut_off:
+        left_alone = len(others)
+        devices = {dev: sn for dev, sn in devices.items() if dev not in others}
+        others = {}
+    if others:
+        lines = []
+        for a in asked:
+            hits = sorted(sn for sn in others.values() if sn.upper().startswith(a.upper()))
+            if hits:
+                lines.append("  %s also matches %d other Chromebook%s: %s%s" % (
+                    a, len(hits), "" if len(hits) == 1 else "s", ", ".join(hits[:5]),
+                    ", ..." if len(hits) > 5 else ""))
+        return False, ("NOT RUN - nothing was changed. GAM finds every Chromebook whose serial "
+                       "number STARTS WITH the text it is given, so this command would have "
+                       "changed %d Chromebook%s, %d of them with a different serial number:\n%s\n"
+                       "Is a serial number cut off? Type the whole one. If you do mean all of "
+                       "them, pick them by a search query instead (id: and the first characters)."
+                       % (len(devices), "" if len(devices) == 1 else "s", len(others),
+                          "\n".join(lines[:20])))
+    missing = [a for a in asked if a.upper() not in have]
+    note = ""
+    if missing:
+        note = "Not found (%d): %s%s" % (len(missing), ", ".join(missing[:20]),
+                                         ", ..." if len(missing) > 20 else "")
+        if any(re.fullmatch(r"\d(\.\d+)?[Ee]\+\d+", m) for m in missing):
+            note += (". Excel changed a serial number into a number such as 1.23E+11, and the "
+                     "rest of it is gone: make the column Text and enter it again.")
+    if not devices:
+        return False, "NOT RUN - no Chromebook has the serial number%s given. %s" % (
+            "" if len(asked) == 1 else "s", note)
+    if left_alone:
+        note = ("%d other%s whose serial number starts the same %s left alone. " % (
+            left_alone, "" if left_alone == 1 else "s", "is" if left_alone == 1 else "are") + note).strip()
+    return True, "Serial numbers checked: %d Chromebook%s, each an exact match.%s" % (
+        len(devices), "" if len(devices) == 1 else "s", " " + note if note else "")
+
+
+SERIAL_CHECK_NOTE = ("Looking the serial numbers up first, to be sure that only those "
+                     "Chromebooks are changed ...")
+SERIAL_SCRIPT_WARNING = (
+    "This command picks Chromebooks by serial number. GAM takes every Chromebook whose "
+    "serial number STARTS WITH the text, so a cut-off one changes other devices too. "
+    "GAMGUI checks that before it runs the command, but the script does NOT.")
+
+
 def _mark_single_target_boxes():
     # 3.08: flags build_command checks. Names and templates are unchanged.
     device = re.compile(r"(update mobile|delete mobile|(approve|block|wipe|cancelwipe|delete) deviceuser"
                         r"|(wipe|cancelwipe|delete) device) \{")
     events = ("calendars {cal} update events", "calendars {cal} delete events",
               "calendars {cal} move events", "user {email} purge events {cal}")
+    # 3.20: these tasks do nothing when every optional box is blank - ask for one.
+    update = re.compile(r"(user \{\w+\} |course \{\w+\} |csv \{\w+\} gam user \{\w+\} )?"
+                        r"(cros_sn \{\w+\} update|update (user|group|org|browser|calendars|"
+                        r"announcement|form|chatspace|task|matter|hold|adminrole|course|contacts) "
+                        r"~?\{\w+\}( matter \{\w+\})?)")
     for tasks in TASKS.values():
         for task in tasks:
             template = task.get("template") or ""
+            only = " ".join(re.sub(r"\[[^\]]*\]", "", template).split())
+            blank = [f["key"] for f in task.get("fields", []) if not f["required"]]
+            for f in task.get("fields", []):
+                # 3.20: MM-DD-YYYY works in every date box (GAM takes only YYYY-MM-DD).
+                if re.search(r"YYYY-MM-DD|a date like|^(After|Before) date", f["label"]) and template:
+                    f["isodate"] = True
+                    if "YYYY-MM-DD" in f["label"] and "MM-DD-YYYY" not in f["label"]:
+                        f["label"] = f["label"].replace("YYYY-MM-DD", "YYYY-MM-DD or MM-DD-YYYY")
+            if update.fullmatch(only) and blank and not task.get("needone"):
+                task["needone"] = (blank, "Fill in at least one box to change.")
             for f in task.get("fields", []):
                 if device.match(template) and f["key"] in ("resourceid", "deviceid", "deviceuserid"):
                     f["noquery"] = True
@@ -15392,6 +15792,71 @@ def chat_details_warning(argv, gam_version=""):
             "in this command." % (given.pop(), other))
 
 
+def purge_file_warning(argv):
+    # 3.20: 'purge drivefile' and 'delete drivefile ... purge' use files.delete. GAM
+    # does not check that the file is in the trash (deleteDriveFile in its source).
+    words = [str(a).lower().replace("_", "") for a in argv]
+    for i, word in enumerate(words[:-1]):
+        if words[i + 1] in ("drivefile", "drivefiles") and (
+                word == "purge" or (word in ("delete", "del") and "purge" in words[i + 3:])):
+            return ("Deleted for good, right away - even if it is not in the trash. A folder "
+                    "takes everything in it along.")
+    return ""
+
+
+SYNC_SCRIPT_WARNING = (
+    "This command makes a group, course or license match a list, and removes everyone who "
+    "is not in it. If the list is empty when the script runs - a file with only its header "
+    "line, an empty group or OU - EVERYONE is removed. GAMGUI warns about that before it "
+    "runs the command, but the script does NOT.")
+
+
+def sync_list_warning(argv):
+    # 3.20: 'sync' makes a group, course or license match a list and removes
+    # everyone else. GAM does not stop at an empty list (read in its source): a CSV
+    # file with only the header line empties the group, and 'sync license' takes the
+    # license from the whole domain. Returns the line for "Are you sure?", or "".
+    # A CSV file on this PC is counted; for other lists the text says what happens.
+    words = [str(a).lower().replace("_", "") for a in argv]
+    targets = ("group", "groups", "cigroup", "cigroups", "course", "courses")
+    found = [i for i, w in enumerate(words)      # not a group that is named 'sync'
+             if w == "sync" and (i == 0 or words[i - 1] not in targets)]
+    if not found or "preview" in words or "addonly" in words:
+        return ""
+    at = found[0]
+    license = words[at + 1:at + 2] and words[at + 1] in ("license", "licence", "licenses", "licences")
+    if not (license or any(w in targets for w in words[:at])
+            or words[at + 1:at + 2] == ["course-studentgroup-members"]):
+        return ""
+    who = "loses the license" if license else "is removed"
+    import csv
+    import os
+    # The list stands before 'sync license' and after every other 'sync'.
+    first, last = (0, at) if license else (at, len(words))
+    for i in range(first, last - 1):
+        if words[i] != "csvfile" or "~" in str(argv[i + 1]):     # ~ = another file on every row
+            continue
+        drive, rest = os.path.splitdrive(str(argv[i + 1]))
+        name, *columns = rest.split(":")
+        try:
+            with open(drive + name, encoding="utf-8-sig", errors="replace", newline="") as f:
+                reader = csv.DictReader(f)
+                if not columns or any(c not in (reader.fieldnames or []) for c in columns):
+                    return ""                       # GAM stops and names the columns
+                found = {(row.get(c) or "").strip().lower() for row in reader for c in columns}
+        except (OSError, csv.Error):
+            return ""                               # GAM says that it cannot read the file
+        count = len(found - {""})
+        if not count:
+            return ("WARNING: the list is EMPTY - there is nothing under '" + ", ".join(columns)
+                    + "' in " + drive + name + ". GAM would treat that as 'nobody': EVERYONE "
+                    + who + ".")
+        return ("The list in the file has %d %s. Everyone who is not in it %s."
+                % (count, "entry" if count == 1 else "entries", who))
+    return ("Everyone who is not in the list, group or OU you named " + who
+            + ". If it is empty, that is EVERYONE.")
+
+
 def known_gam_bug(argv, gam_version=""):
     # A warning for a typed command that hits a KNOWN GAM bug in the GAM
     # that will run it, or "". gam_version: the installed GAM's version
@@ -15404,7 +15869,8 @@ def known_gam_bug(argv, gam_version=""):
     if have and have >= (7, 48, 21):
         return (key_upload_warning(argv, gam_version) or broad_target_warning(argv, gam_version)
                 or old_revision_warning(argv, gam_version) or ou_hash_warning(argv, gam_version)
-                or chat_details_warning(argv, gam_version))
+                or chat_details_warning(argv, gam_version) or sync_list_warning(argv)
+            or purge_file_warning(argv))
     words = [str(a).lower().replace("_", "") for a in argv]
     for i in range(len(words) - 1):
         if words[i] == "purge" and words[i + 1] in ("events", "event") \
@@ -15415,7 +15881,8 @@ def known_gam_bug(argv, gam_version=""):
                     "It is not a preview. Update GAM to 7.48.21 or newer.")
     return (key_upload_warning(argv, gam_version) or broad_target_warning(argv, gam_version)
             or old_revision_warning(argv, gam_version) or ou_hash_warning(argv, gam_version)
-            or chat_details_warning(argv, gam_version))
+            or chat_details_warning(argv, gam_version) or sync_list_warning(argv)
+            or purge_file_warning(argv))
 
 
 def command_kind_text(kind, words):
@@ -15439,6 +15906,25 @@ def command_kind_text(kind, words):
 # (gamlib/glmsgs.py) and Google's error reasons. First match wins; the
 # more specific patterns come first.
 GAM_ERROR_HELP = [
+    # 3.20: a Drive transfer that worked ends with exit code 51 and thousands of
+    # these lines. In GAM's source they come only from the step AFTER the transfer
+    # (_manageRoleRetention). The explanation was "check the spelling".
+    (r"Permission ID: \w+, Does not exist|Retain Failed: ",
+     "If this was a Drive transfer: every 'Ownership Transferred' line is a file "
+     "that arrived. After that, GAM takes away the access the OLD owner still has, "
+     "and these lines are only about that step. 'Does not exist' means that access "
+     "was already gone. 'cannot delete the permission' means the old owner still "
+     "gets in through a shared folder the file is in. If you were removing "
+     "someone's access: that access is not there any more."),
+    (r"GAM has run out of memory",
+     "The answer was too big for this computer's memory. Ask for less at once: "
+     "fewer days, one OU, or one person."),
+    # 3.20: noactionifalias (the delete tasks).
+    (r"Not a primary email address",
+     "This address is an alias: it belongs to a person or group whose main address "
+     "is different (often after a rename). Nothing was deleted. User info or Group "
+     "info with this address shows the main one. If that is really the one to "
+     "delete, use the main address."),
     # 3.10: GAM 7.56.00 refuses an argument wrapped in curly (smart) quotes
     # (Msg.CURLY_QUOTES) - before 7.56 they went in as part of the value.
     (r"quoted with curly \(smart\) quotes",
@@ -15522,7 +16008,7 @@ GAM_ERROR_HELP = [
      "does not from GAM 7.48.17; see the GAM wiki page How-to-Update-GAM7). "
      "Otherwise set developer_preview_apis (e.g. chat) and "
      "developer_preview_api_key in gam.cfg - see the GAM wiki page gam.cfg."),
-    (r"Reauthentication is needed|invalid_grant",
+    (r"Reauthentication is needed|invalid_grant|Is expired or has been revoked",
      "GAM's sign-in has expired or was revoked. Run OAuth Setup > Create / "
      "authorize a GAM admin account (gam oauth create) again."),
     (r"No Client Access allowed",
@@ -15531,7 +16017,8 @@ GAM_ERROR_HELP = [
     (r"There are no scopes authorized for the API",
      "GAM's sign-in does not include this Google service yet. Run 'gam oauth "
      "update' (OAuth Setup category), tick the service, and try again."),
-    (r"Service Account Client ID|No Service Account Access allowed",
+    (r"Service Account Client ID|No Service Account Access allowed|"
+     r"Requested client not authorized",
      "GAM's service account is not approved for this service. Run 'gam user "
      "<your admin email> update serviceaccount'; if it prints an Admin "
      "console link, a super admin must approve it there."),
@@ -15646,6 +16133,136 @@ def gam_version_needed(argv):
             if version_tuple(version) > version_tuple(best):
                 best, word = version, keyword
     return best, word
+
+
+# How GAM reports a problem with one item: "User: x, Add Failed: why",
+# "..., Not Deleted: why", "..., Does not exist", or a line that starts with ERROR.
+PROBLEM_LINE = re.compile(
+    r"^\s*ERROR:|, (?:[A-Z][\w-]* )*Failed(?::|$)|, (?:[A-Z]\w* )?Not [A-Z][a-z]+ed\b"
+    r"|Service/App not enabled|Service not applicable|, Does not exist\b")
+# GAM's own line at the start of a run it splits up (CSV loop, batch file, many users).
+LOOP_LINE = re.compile(r",0/\d+,Using \d+ (process|thread)")
+
+
+class RunWatch(object):
+    # 3.20: finds the problems that GAM's exit code does not tell about.
+    #   - A run over a list (CSV rows, a batch file, many users in parallel)
+    #     ends with 0 even when EVERY item failed: GAM does not look at their
+    #     results (checked in its source and live, 12-29-2026).
+    #   - Otherwise the code is that of the LAST problem, so 60 (nothing matched
+    #     for the last account) can hide an earlier failure.
+    def __init__(self, output=""):
+        self.looped, self.problems, self.first = False, 0, []
+        for line in (output or "").splitlines():
+            self.add(line)
+
+    def add(self, line):
+        if PROBLEM_LINE.search(line):
+            self.problems += 1
+            if len(self.first) < 5:
+                self.first.append("  " + line.strip()[:200])
+        elif LOOP_LINE.search(line):
+            self.looped = True
+
+    def hides(self, exit_code):
+        return bool(self.problems) and (exit_code == 60 or (exit_code == 0 and self.looped))
+
+
+MAIL_DELETED = re.compile(r"User: ([^,\s]+), Message: [^,\s]+, Deleted\b")
+
+
+def mail_search_note(exit_code, output):
+    # After the search of a mail clean-up: which mailboxes could NOT be searched
+    # (the message may be in them too). "" when there were none.
+    watch = RunWatch(output)
+    if watch.problems:
+        return ("\n[NOTE: %d mailbox(es) could not be searched, so the message may be in them "
+                "too. Suspended accounts and accounts without Gmail are normal here.%s]\n%s\n"
+                % (watch.problems, " The first ones:" if watch.problems > len(watch.first) else "",
+                   "\n".join(watch.first)))
+    if exit_code not in (0, 60):
+        return ("\n[NOTE: the search ended with exit code %s, so some mailboxes may not have "
+                "been searched. Look at the lines above.]\n" % exit_code)
+    return ""
+
+
+def mail_delete_result(output, pairs):
+    # What GAM really deleted. It prints one line per deleted message; its exit
+    # code is 0 even when every mailbox failed. pairs = the planned (user,
+    # Message-ID); [] = a search over a whole scope, nothing to compare with.
+    found = {}
+    for user in MAIL_DELETED.findall(output or ""):
+        found[user.lower()] = found.get(user.lower(), 0) + 1
+    wanted = {}
+    for user, _msgid in pairs:
+        wanted[user.lower()] = wanted.get(user.lower(), 0) + 1
+    text = "GAM confirmed %d deleted message(s) in %d mailbox(es)." % (sum(found.values()), len(found))
+    missing = sorted(user for user in wanted if found.get(user, 0) < wanted[user])
+    if missing:
+        text += ("\nNOT CONFIRMED in %d of %d mailbox(es) - the message may still be there. Look at "
+                 "the lines above and run the search again: %s%s" % (
+                     len(missing), len(wanted), ", ".join(missing[:20]),
+                     " and %d more" % (len(missing) - 20) if len(missing) > 20 else ""))
+    elif not wanted and RunWatch(output).problems:
+        text += ("\nNOT COMPLETE: %d line(s) above report a problem - the message may still be in "
+                 "those mailboxes." % RunWatch(output).problems)
+    return text
+
+
+LINE_DONE = re.compile(r"(?<!Not )\b(?:Purged|Deleted)\b")
+
+
+def drive_search_note(exit_code, output):
+    # After the search of a Drive clean-up: whose Drive could NOT be searched.
+    watch = RunWatch(output)
+    if watch.problems:
+        return ("\n[NOTE: %d line(s) of the search report a problem, so the file may also be in a "
+                "Drive that was not searched. Suspended accounts and accounts without Drive are "
+                "normal here.%s]\n%s\n"
+                % (watch.problems, " The first ones:" if watch.problems > len(watch.first) else "",
+                   "\n".join(watch.first)))
+    if exit_code not in (0, 60):
+        return ("\n[NOTE: the search ended with exit code %s, so some Drives may not have been "
+                "searched. Look at the lines above.]\n" % exit_code)
+    return ""
+
+
+def lines_done(output):
+    # How many items GAM says it purged or deleted: it prints one line for each.
+    return sum(1 for line in (output or "").splitlines() if LINE_DONE.search(line))
+
+
+def hidden_failure(exit_code, output):
+    return RunWatch(output).hides(exit_code)
+
+
+def failure_note(exit_code, output, watch=None):
+    # 3.20: the line shown after a command that ended with a code other than 0:
+    # the explanation of GAM's message or, without one, of the code (GAM's
+    # source: 50 action failed, 51 action not performed, 60 nothing found).
+    hint = explain_gam_error(output)
+    watch = watch or RunWatch(output)
+    if watch.hides(exit_code):
+        return ("[NOT EVERYTHING WORKED: %d line(s) above report a problem. The exit code %d "
+                "does not show that.%s]\n%s%s" % (
+                    watch.problems, exit_code,
+                    " The first ones:" if watch.problems > len(watch.first) else "",
+                    "\n".join(watch.first),
+                    "\n[What this usually means: " + hint + "]" if hint else ""))
+    if hint:
+        return "[What this usually means: " + hint + "]"
+    note = {
+        50: "GAM could not do this for at least one item. Look for 'Failed' in the lines "
+            "above. In a search through many accounts, a few skipped mailboxes are normal.",
+        51: "GAM left at least one item as it was. The lines above say which one and why.",
+        56: "At least one name, address or ID does not exist. The lines above say which one.",
+        57: "At least one item was there already. The lines above say which one.",
+        60: "Nothing matched. If this ran for several accounts, that is true for at least "
+            "one of them: the lines above show the others.",
+        73: "GAM skipped at least one account: the service is switched off for it, or the "
+            "address is not an account here. The lines above say which one.",
+    }.get(exit_code)
+    return "[" + note + "]" if note else ""
 
 
 def dry_run_note(exit_code):
@@ -15808,12 +16425,23 @@ def build_command(task, values, tz=None, dry_run=False):
     # 2.93: pasted curly quotes / invisible characters in address and ID
     # boxes are removed first (clean_identifier_values).
     values = clean_identifier_values(task, values)
+    for f in task.get("fields", []):                     # 3.20: see _mark_single_target_boxes
+        typed = str(values.get(f["key"]) or "").strip()
+        if f.get("isodate") and re.fullmatch(r"\d{1,2}[-/]\d{1,2}[-/]\d{4}", typed):
+            day = _parse_local_date(typed)
+            if day is None:
+                return "", [], "Date not recognized - use YYYY-MM-DD or MM-DD-YYYY."
+            values = dict(values, **{f["key"]: day.isoformat()})
     # 3.08: a one-device box must not take a search - it selects many (and a
     # bare 'query:' selects EVERY device).
     for f in task.get("fields", []):
         if f.get("noquery") and str(values.get(f["key"]) or "").strip().lower().startswith("query"):
             return "", [], ("This box takes ONE device ID, not a search - a "
                             "search here would act on every device it finds.")
+    for f in task.get("fields", []):                     # 3.20: a count, never 0
+        typed = str(values.get(f["key"]) or "").strip()
+        if f.get("wholenumber") and typed and not re.fullmatch(r"0*[1-9]\d*", typed):
+            return "", [], f["label"] + ": type a whole number of 1 or more."
     if task.get("needone"):
         keys, message = task["needone"]
         if not any(str(values.get(k) or "").strip() for k in keys):
@@ -15875,7 +16503,9 @@ def build_command(task, values, tz=None, dry_run=False):
                 value = fallback
             else:
                 problem[0] = "Missing required value: " + key
-        elif conv == "exact":
+        elif conv == "address" and (value.startswith(".") or not _PLAIN_EMAIL.fullmatch(value)):
+            pass                 # 3.20: a pattern the operator typed - as it is
+        elif conv in ("exact", "address"):
             # 3.08: GAM SEARCHES this pattern anywhere in the address, so a
             # plain ann@x.org also matched joann@x.org. Send ^address$.
             if not _PLAIN_EMAIL.fullmatch(value):
@@ -15941,6 +16571,21 @@ def build_command(task, values, tz=None, dry_run=False):
                                 "search would match EVERY message.")
             if mailq.group(5) and "in:trash" not in query.lower():
                 query = "in:trash " + query
+            argv.append(query)
+            display_parts.append(quote_if_needed(query))
+            continue
+        # 3.20: special token {ownquery:QUERY:WHOSE} - ONE argument: the Drive
+        # query, limited to files this person owns. GAM hands a query to Google
+        # as it is typed, and Google also returns files other people shared with
+        # them (print filelist does not - so a test there showed fewer files than
+        # the change would touch). A query that names owners itself stays as it is.
+        ownq = re.fullmatch(r"\{ownquery:(\w+):(\w+)\}", token)
+        if ownq:
+            query = (values.get(ownq.group(1)) or "").strip()
+            if not query:
+                return "", [], "Missing required value: " + ownq.group(1)
+            if (values.get(ownq.group(2)) or "") != "any" and "in owners" not in query.lower():
+                query = "'me' in owners and (" + query + ")"
             argv.append(query)
             display_parts.append(quote_if_needed(query))
             continue
@@ -16040,8 +16685,12 @@ def build_command(task, values, tz=None, dry_run=False):
         # elements, and a scope value with spaces must stay one element.
         scope = re.fullmatch(r"\{mailscope:(\w+):(\w+)\}", token)
         if scope:
-            stype = values.get(scope.group(1), "").strip() or "all"
+            # 3.20: a blank type stops (it meant "all" before); only the choice
+            # "All" is everyone. The same for {crosscope} and {userscope} below.
+            stype = values.get(scope.group(1), "").strip()
             sval = values.get(scope.group(2), "").strip()
+            if not stype:
+                return "", [], "Choose whose mailboxes or calendars (the scope box)"
             if stype == "all":
                 argv.extend(["all", "users"])
                 display_parts.extend(["all", "users"])
@@ -16067,7 +16716,9 @@ def build_command(task, values, tz=None, dry_run=False):
         # the two argv elements (keyword + value) a selector needs.
         cscope = re.fullmatch(r"\{crosscope:(\w+):(\w+)\}", token)
         if cscope:
-            ctype = values.get(cscope.group(1), "").strip() or "all"
+            ctype = values.get(cscope.group(1), "").strip()
+            if not ctype:
+                return "", [], "Choose which devices ('Target devices by')"
             cval = values.get(cscope.group(2), "").strip()
             cros_keyword = {"all": "all", "sn": "cros_sn", "ou": "cros_ou",
                             "ou_children": "cros_ou_and_children",
@@ -16098,7 +16749,8 @@ def build_command(task, values, tz=None, dry_run=False):
         # Special token {userscope:TYPEKEY:VALKEY}: expands into the GAM
         # <UserTypeEntity> that picks WHICH users a bulk action targets. Mirrors
         # {crosscope} but for people. Keys map to gam selectors:
-        #   all         -> "all users"                  (every account)
+        #   all         -> "all users"                  (NOT the suspended ones)
+        #   all_susp / all_onlysusp -> see ALL_USER_WORDS
         #   ou          -> "ou <ou>"                    (users directly in OU)
         #   ou_children -> "ou_and_children <ou>"       (OU and all sub-OUs)
         #   group       -> "group <email>"              (a group's members)
@@ -16107,17 +16759,19 @@ def build_command(task, values, tz=None, dry_run=False):
         #   user        -> "user <email>"               (one person)
         uscope = re.fullmatch(r"\{userscope:(\w+):(\w+)\}", token)
         if uscope:
-            utype = values.get(uscope.group(1), "").strip() or "all"
+            utype = values.get(uscope.group(1), "").strip()
+            if not utype:
+                return "", [], "Choose which users ('Target users by')"
             uval = values.get(uscope.group(2), "").strip()
-            user_keyword = {"all": "all", "ou": "ou",
+            user_keyword = {"all": "all", "all_susp": "all", "all_onlysusp": "all", "ou": "ou",
                             "ou_children": "ou_and_children", "group": "group",
                             "query": "query", "csv": "csvfile",
                             "user": "user"}.get(utype)
             if user_keyword is None:
                 return "", [], ("Unknown user scope '" + utype + "'")
-            if utype == "all":
-                argv.extend(["all", "users"])
-                display_parts.extend(["all", "users"])
+            if utype in ALL_USER_WORDS:
+                argv.extend(ALL_USER_WORDS[utype])
+                display_parts.extend(ALL_USER_WORDS[utype])
             else:
                 if not uval:
                     return "", [], ("This user scope needs a value (an OU path, "

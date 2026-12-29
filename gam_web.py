@@ -461,7 +461,8 @@ def _compromised_worker(job):
                   "REMOVE": "3) REMOVE the attacker's footholds",
                   "SUSPEND": "4) SUSPEND"}
         phase = ""
-        for step_phase, label, argv, name in gc.compromised_plan(values):
+        plan, results = gc.compromised_plan(values), []      # 3.20: how each step ended
+        for step_phase, label, argv, name in plan:
             if step_phase != phase:
                 phase = step_phase
                 log.append("\n===== " + titles[phase] + " =====\n")
@@ -481,12 +482,19 @@ def _compromised_worker(job):
                           newline="\r\n") as fh:
                     fh.write(out)
             state = gc.compromised_step_state(rc, out)
+            results.append((step_phase, label, rc))
+            if step_phase != "EVIDENCE" and rc not in (0, 60):
+                log.append(out if out.endswith("\n") else out + "\n")    # GAM's reason
             log.append("  %s: %s%s\n" % (label, state, (" -> " + name) if name else ""))
             summary.append("%-8s %-60s %s%s" % (step_phase, label, state,
                                                  ("  " + name) if name else ""))
         # 2.89: what the evidence shows (sign-in IPs -> SignInIPs.csv).
         findings = gc.compromised_findings(folder)
         log.append("\n" + "\n".join(findings) + "\n")
+        ending, trouble = gc.compromised_ending(plan, results)
+        if trouble:
+            summary[2:2] = ["", trouble]
+            log.append("\n" + trouble)
         summary += [""] + findings + ["", gc.COMPROMISED_CHECKLIST]
         with open(os.path.join(folder, "Summary.txt"), "w", encoding="utf-8",
                   newline="\r\n") as fh:
@@ -494,7 +502,7 @@ def _compromised_worker(job):
         with open(os.path.join(folder, "NEXT-STEPS.txt"), "w", encoding="utf-8",
                   newline="\r\n") as fh:
             fh.write(gc.COMPROMISED_CHECKLIST)
-        log.append("\n===== DONE - evidence and Summary.txt in " + folder
+        log.append("\n===== " + ending + " - evidence and Summary.txt in " + folder
                    + " =====\n\n" + gc.COMPROMISED_CHECKLIST)
     except Exception as exc:
         log.append("\nERROR: " + str(exc) + "\n")
@@ -581,21 +589,22 @@ def _incident_worker(job):
             "This can take a while on a large scope...\n" % scope_label)
         discovery_argv = (thread_prefix + ["redirect", "csv", match_csv]
                           + scope_entity
-                          + ["print", "messages", "query", query,
+                          # 3.20: also copies already in Spam or Trash
+                          + ["print", "messages", "query", query, "includespamtrash",
                              "headers", "from,to,subject,message-id,date"])
         # When a Drive sweep is requested, also capture attachment names.
         if drivesweep != "off":
             discovery_argv += ["attachmentnamepattern", ".*", "showattachments"]
+        start = len(log)                         # 3.20: what GAM really did
         rc = _gam_stream(discovery_argv, out)
+        note = gc.mail_search_note(rc, "".join(log[start:]))
         if not os.path.isfile(match_csv):
             out("\n[stopped: discovery produced no results file - check "
                 "authorization and the query]\n")
             job["status"] = "done"
             return
-        if rc != 0:
-            out("\n[note] discovery finished with some per-mailbox errors "
-                "(rc=%d). Normal on a large domain - suspended/unlicensed "
-                "mailboxes are skipped. Continuing.\n" % rc)
+        if note:
+            out(note)
 
         hits, users, msgids = [], set(), set()
         with open(match_csv, newline="", encoding="utf-8") as fh:
@@ -674,6 +683,7 @@ def _incident_worker(job):
         # THE SPEEDUP: delete straight from the mailboxes discovery matched
         # (a tiny targets CSV of user+message-id), in ONE parallelized pass,
         # instead of re-scanning EVERY mailbox with "all users" for each id.
+        start = len(log)
         pairs, seen_pairs = [], set()
         for row in hits:
             u = (row.get("User") or "").strip()
@@ -713,6 +723,13 @@ def _incident_worker(job):
             _gam_stream(thread_prefix + scope_entity
                         + ["delete", "messages", "query", query,
                            "max_to_delete", job["max"], "doit"], out)
+        result = gc.mail_delete_result("".join(log[start:]), pairs)
+        out("\n" + result + "\n")
+        try:                                     # 3.20: kept with the evidence
+            with open(os.path.join(incdir, "DeleteResult.txt"), "w", encoding="utf-8") as fh:
+                fh.write((note.strip() + "\n" + result).strip() + "\n")
+        except OSError as exc:
+            out("Could not save DeleteResult.txt: %s\n" % exc)
 
         if drive_matches:
             out("\n===== PHASE 4: TRASH DRIVE ATTACHMENT COPIES =====\n")
@@ -831,15 +848,19 @@ def mailbox_audit(data):
              "anything the user did not set up themselves - especially "
              "forwarding to an outside address or a filter that deletes "
              "incoming mail.\n" % email]
+    failed = []                                  # 3.20: checks GAM could not do
     for label, argv in gc.mailbox_audit_checks(email):
         parts.append("\n----- %s -----\n> gam %s\n" % (label, " ".join(argv)))
         try:
             proc = subprocess.run([GAM, *argv], capture_output=True, text=True,
                                   encoding="utf-8", errors="replace", timeout=300)
             parts.append((proc.stdout or "") + (proc.stderr or ""))
+            if proc.returncode not in (0, 60):       # 60 = there are none
+                failed.append(label)
         except subprocess.TimeoutExpired:
             parts.append("[stopped after 5 minutes]\n")
-    parts.append("\n===== AUDIT COMPLETE =====\n")
+            failed.append(label)
+    parts.append(gc.mailbox_audit_ending(failed))
     return {"output": "".join(parts)}
 
 
@@ -1284,6 +1305,25 @@ def workflow_stop(data):
         _kill_tree(proc)
     job["event"].set()
     return {"ok": True}
+
+
+def serials_checked(argv):
+    # 3.20: the look-up before a command that changes Chromebooks by serial
+    # number (gam_catalog.serial_check_argv). Returns (the command to run, the
+    # text to show above its output), or, when it must NOT run, (None, the whole
+    # answer for the page).
+    check = gc.serial_check_argv(argv)
+    if not check:
+        return argv, ""
+    rc, out, err = _read_gam(check, 1800)
+    ok, text = gc.serial_check_result(out + "\n" + err, rc, argv)
+    if ok:
+        return gc.serial_checked_argv(argv, out + "\n" + err), "[" + text + "]\n"
+    shown = (out + err).strip()[-3000:] + "\n" if rc != 0 else ""
+    answer = {"output": shown + "[" + text + "]", "code": "none, the command was not run"}
+    if rc != 0 and gam_setup.setup_can_fix(out + err):
+        answer["setup"] = True
+    return None, answer
 
 
 def _read_gam(argv, timeout):
@@ -2495,7 +2535,7 @@ async function runTask(){
   const btn=document.getElementById('run');btn.disabled=true;
   window._ranPlain=true;
   const r=await api('/api/run',{argv:window._argv});
-  out.textContent=r.output+'\\n[exit code '+r.code+']';btn.disabled=false;offerSetup(r);
+  out.textContent=r.output+'\\n[exit code '+r.code+']'+(r.note?'\\n'+r.note:'');btn.disabled=false;offerSetup(r);
 }
 // 2.84: the Drive sharing workflows run as a server job (the same steps as
 // the desktop app). Questions come back in the status: a Yes / No one, or
@@ -2869,7 +2909,7 @@ function showCustom(){
     if((k.kind==='destructive'||k.kind==='unknown'||k.warning)&&!confirm('This command '+k.text+':\\n\\ngam '+cmd+(k.warning?'\\n\\n'+k.warning:'')+'\\n\\nAre you sure you want to run it?'))return;
     const out=document.getElementById('out');out.textContent='[What this command does: '+k.text+']\\nRunning...\\n';
     const r=await api('/api/run',{command:cmd});
-    out.textContent='[What this command does: '+k.text+']\\n'+r.output+'\\n[exit code '+r.code+']';offerSetup(r);
+    out.textContent='[What this command does: '+k.text+']\\n'+r.output+'\\n[exit code '+r.code+']'+(r.note?'\\n'+r.note:'');offerSetup(r);
   };
 }
 // 2.84: Compromised account response - the desktop's guided workflow
@@ -3333,15 +3373,27 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     argv = clean_argv(_split(str(data["command"])))
                 else:
                     argv = clean_argv(data.get("argv") or [])
+                # 3.20: Chromebooks changed by serial number - whole serial
+                # numbers only, as on the desktop.
+                checked = ""
+                if not data.get("dry_run"):
+                    argv, checked = serials_checked(argv)
+                if argv is None:
+                    self._send(200, json.dumps(checked))
+                    return
                 proc = subprocess.run([GAM, *argv], capture_output=True,
                                       text=True, encoding="utf-8",
                                       errors="replace", timeout=1800)
-                result = {"output": (proc.stdout or "") + (proc.stderr or ""),
+                result = {"output": checked + (proc.stdout or "") + (proc.stderr or ""),
                           "code": proc.returncode}
                 # A dry run's non-zero exit is often not an error (60 =
                 # nothing matched); the page shows this plain-English line.
                 if data.get("dry_run"):
                     result["note"] = gc.dry_run_note(proc.returncode)
+                watch = gc.RunWatch(result["output"])        # 3.20, as on the desktop
+                if watch.hides(proc.returncode) or (proc.returncode != 0 and not data.get("dry_run")):
+                    result["note"] = (result.get("note", "") + "\n" + gc.failure_note(
+                        proc.returncode, result["output"][-20000:], watch)).strip()
                 # 2.97: a sign-in / project problem -> the page offers Set up GAM.
                 if proc.returncode != 0 and gam_setup.setup_can_fix(result["output"]):
                     result["setup"] = True

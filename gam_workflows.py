@@ -85,6 +85,7 @@ from gam_catalog import (
     unshare_plan, reshare_commands, UNDO_COLUMNS, RESHARE_NAMES, UNSHARE_MODES,
     sd_scan_steps, sd_build_report, SD_REPORT_COLUMNS, handoff_plan, HANDOFF_AFTER,
     gam_setup_steps, retire_plan, CROS_CSV_LABEL, translate_license, grade_name, quote_if_needed,
+    hidden_failure, RunWatch, drive_search_note, lines_done, serial_check_argv, serial_check_result, serial_checked_argv, SERIAL_CHECK_NOTE,   # 3.20
     find_sharing_steps, FIND_WHAT, find_guests, find_disabled, find_only_disabled,
     sd_each_steps, SD_EACH,
     sd_writers_read_step, sd_writers_command, sd_writers_record,
@@ -181,13 +182,30 @@ def user_state(io, user):
 def restore_state(io, user, changed_suspend, changed_archive):
     # Puts the account back exactly as it was. Runs even after Stop, so an
     # account that started disabled is never left enabled.
+    # 3.20: checked, tried twice, and a failure is said plainly. -> True when the
+    # account is back the way it was.
     io.clear_cancel()
-    if changed_suspend:
-        io.out("\n----- restoring suspended state -----\n")
-        io.stream(["update", "user", user, "suspended", "on"], "re-suspend")
-    if changed_archive:
-        io.out("\n----- restoring archived state -----\n")
-        io.stream(["update", "user", user, "archived", "on"], "re-archive")
+    left = []
+    for changed, word, label, task in (
+            (changed_suspend, "suspended", "re-suspend", "Suspend / unsuspend user"),
+            (changed_archive, "archived", "re-archive", "Archive / unarchive user")):
+        if not changed:
+            continue
+        io.out("\n----- restoring " + word + " state -----\n")
+        argv = ["update", "user", user, word, "on"]
+        rc = io.stream(argv, label)
+        if rc != 0:
+            io.out("\nThat did not work - trying once more.\n")
+            io.clear_cancel()
+            rc = io.stream(argv, label)
+        if rc != 0:
+            left.append((word, task))
+    if left:
+        io.out("\n===== ATTENTION: " + user + " IS NOT BACK THE WAY IT WAS =====\n"
+               + "".join("  It was %s, and now it is NOT %s. Do this by hand: '%s'.\n"
+                         % (word, word, task) for word, task in left)
+               + "  Until then this person may be able to sign in.\n")
+    return not left
 
 
 def _enable_for_run(io, user, was_suspended, was_archived, why=""):
@@ -196,15 +214,18 @@ def _enable_for_run(io, user, was_suspended, was_archived, why=""):
     changed_suspend = changed_archive = False
     if was_archived:
         io.out("\n----- unarchiving%s -----\n" % why)
-        if io.stream(["update", "user", user, "archived", "off"], "unarchive") != 0:
+        rc = io.stream(["update", "user", user, "archived", "off"], "unarchive")
+        if rc != 0:
             io.out("Could not unarchive. Stopping.\n")
-            return False, changed_suspend, changed_archive
+            # 3.20: Stop can come after GAM already did it, so put it back too.
+            return False, changed_suspend, rc == -1
         changed_archive = True
     if was_suspended:
         io.out("\n----- unsuspending%s -----\n" % why)
-        if io.stream(["update", "user", user, "suspended", "off"], "unsuspend") != 0:
+        rc = io.stream(["update", "user", user, "suspended", "off"], "unsuspend")
+        if rc != 0:
             io.out("Could not unsuspend. Stopping.\n")
-            return False, changed_suspend, changed_archive
+            return False, rc == -1, changed_archive
         changed_suspend = True
     return True, changed_suspend, changed_archive
 
@@ -267,6 +288,7 @@ def run_transfer_drive(io, plan):
     # original state (active stays active).
     old, new = plan["old"], plan["new"]
     changed_suspend = changed_archive = False
+    ending = "NOTHING WAS TRANSFERRED"           # 3.20: only a finished transfer says COMPLETE
     try:
         io.out("\n===== TRANSFER DRIVE: " + old + " -> " + new + " =====\n")
         state = io.user_state(old)
@@ -286,6 +308,8 @@ def run_transfer_drive(io, plan):
         if plan["folder"]:
             argv += ["targetuserfoldername", plan["folder"]]
         rc = io.stream(argv, "transfer")
+        ending = {0: "TRANSFER COMPLETE", -1: "TRANSFER STOPPED"}.get(
+            rc, "TRANSFER ENDED WITH PROBLEMS - read the note above")
         if rc == -1:
             # Stop was pressed: say so plainly (not the "normal warning" note).
             io.out("\n[stopped - the transfer did not finish; files already "
@@ -297,8 +321,11 @@ def run_transfer_drive(io, plan):
                    "folder to confirm.\n" % (rc, old))
     finally:
         # Always put the account back the way we found it.
-        io.restore_state(old, changed_suspend, changed_archive)
-        io.out("\n===== TRANSFER COMPLETE (account restored to original state) =====\n")
+        restored = io.restore_state(old, changed_suspend, changed_archive)
+        io.out("\n===== " + ending
+               + (" - BUT THE ACCOUNT IS NOT BACK THE WAY IT WAS, see above" if restored is False
+                  else " (account restored to original state)" if changed_suspend or changed_archive
+                  else "") + " =====\n")
 
 
 # --- Move a user's Drive into a NEW Shared Drive (shareddrive) ---------------
@@ -310,6 +337,8 @@ def prepare_move_to_shareddrive(values, records_dir):
     if not (old and new and name and admin):
         raise ValueError("Old user, new user, Shared Drive name, and admin are "
                          "all required.")
+    if old.lower() == new.lower():           # 3.20: the old user's access is removed at the end
+        raise ValueError("The old user and the new user are the same person.")
     # 2.70: optionally drop the files' own sharing on the way in (GAM's
     # movefilepermissions false), so only the Shared Drive's members have
     # access - but FIRST save a record of who every file was shared with.
@@ -336,7 +365,7 @@ def prepare_move_to_shareddrive(values, records_dir):
                     "  2. Create a NEW Shared Drive named '" + name + "'\n"
                     + steps +
                     "  5. Make " + new + " a manager of it\n"
-                    "  6. Remove the temporary admin/old-user access\n"
+                    "  6. Remove " + old + "'s access to it, and list who has access\n"
                     "  7. Restore " + old + " to its original state\n\nProceed?")}
 
 
@@ -400,21 +429,50 @@ def run_move_to_shareddrive(io, plan):
             ("make the new user a manager",
              ["user", admin, "add", "drivefileacl", drive_id, "user", new,
               "role", "manager", "asadmin"]),
+            # 3.20: the address comes right after the Drive's ID. Before, there was
+            # a word "user" in between, GAM refused the command (exit code 2), and
+            # the person who left stayed Manager.
             ("remove old user's manager access",
-             ["user", admin, "delete", "drivefileacl", drive_id, "user", old,
-              "manager", "asadmin"]),
-            ("remove admin's manager access",
-             ["user", admin, "delete", "drivefileacl", drive_id, "user", admin,
-              "manager", "asadmin"]),
+             ["user", admin, "delete", "drivefileacl", drive_id, old, "asadmin"]),
+            # The admin account is never added, so there is nothing to remove for it.
+            # The list shows how it ended.
+            ("who has access to the Shared Drive now (read-only)",
+             ["user", admin, "show", "drivefileacls", drive_id, "asadmin"]),
         ]
-        for label, argv in steps:
+        failed, members, stopped = [], [], False
+        for number, (label, argv) in enumerate(steps):
             if io.cancelled():
+                stopped = True
                 io.out("[stopped by user - remaining steps skipped]\n")
                 break
             io.out("\n----- " + label + " -----\n")
-            io.stream(argv, label)
-        io.out("\n===== DONE: Shared Drive '" + name + "' is now managed by "
-               + new + " =====\n")
+            rc = (io.stream(argv, label, collect=members) if number == 4
+                  else io.stream(argv, label))
+            if rc == -1:
+                stopped = True
+                io.out("[stopped by user - remaining steps skipped]\n")
+                break
+            if rc != 0 and number:           # 0: the old user made the Drive = is a manager
+                failed.append("%s (exit code %s)" % (label, rc))
+            if rc != 0 and number == 2:
+                # Never leave a Shared Drive without a manager.
+                io.out("\n[" + new + " could not be made a manager, so " + old
+                       + " KEEPS the access. Add a manager with 'Add member to Shared "
+                       "Drive', then remove " + old + ".]\n")
+                break
+        roles = "".join(members)
+        if "role: " in roles and not re.search(r"role: (organizer|manager)", roles):
+            failed.append("the Shared Drive has no manager now - add one")
+        if failed or stopped:
+            io.out("\n===== NOT COMPLETE: Shared Drive '" + name + "' (ID " + drive_id
+                   + ") =====\n" + ("Stopped before the end.\n" if stopped else "")
+                   + "".join("  Did not work: " + text + "\n" for text in failed)
+                   + "Do not run this task again for the rest - it would make a second "
+                   "Shared Drive. Look at the lines above, and check who has access with "
+                   "'List members of a Shared Drive'.\n")
+        else:
+            io.out("\n===== DONE: Shared Drive '" + name + "' is now managed by "
+                   + new + " =====\n")
         if dropshare:
             io.out("Who the files were shared with before the move: "
                    + record_path + "\n")
@@ -757,7 +815,7 @@ def run_dup_files(io, plan):
         if rc == -1:
             io.out("\nStopped.\n")
             return
-        done = len(re.findall(r"\bTrashed\b" if trash else r"\bUntrashed\b", "".join(lines)))
+        done = len(re.findall(r"(?<!Not )\bTrashed\b" if trash else r"(?<!Not )\bUntrashed\b", "".join(lines)))
         io.out("\n===== SUMMARY =====\n  %d of %d %s - see the lines above for the rest "
                "(exit %s).\n" % (done, len(rows), "trashed" if trash else "put back", rc))
         if trash:
@@ -976,6 +1034,11 @@ def run_last_group_mail(io, plan):
         if number == 0 and len(steps) > 1 and not read_csv_rows(listfile):
             io.out("\nGAM listed no groups (exit code %s) - stopping.\n" % rc)
             return
+    if rc not in GAM_FINE and not read_csv_rows(files["raw"]):
+        # 3.20: the report would say "no message found" for every group.
+        io.out("\nStopping: the messages could not be read (exit %s) - no report was "
+               "made.\n" % rc)
+        return
     groups = plan["groups"]
     if not groups:
         try:
@@ -1460,7 +1523,7 @@ def run_sd_empty(io, plan):
         _lines, done, rc = _run_csv_loop(
             io, plan, ["User", "id"],
             [{"User": r["User"].strip(), "id": r["id"].strip()} for r in rows],
-            ["user", "~User", "untrash", "drivefile", "~id"], "sdempty", r"\bUntrashed\b")
+            ["user", "~User", "untrash", "drivefile", "~id"], "sdempty", r"(?<!Not )\bUntrashed\b")
         if rc == -1:
             io.out("\nStopped.\n")
             return
@@ -1501,7 +1564,7 @@ def run_sd_empty(io, plan):
            % (len(top), plan["driveid"], plan["manager"], files["record"]))
     _lines, done, rc = _run_csv_loop(
         io, plan, ["User", "id"], top,
-        ["user", "~User", "trash", "drivefile", "~id"], "sdempty", r"\bTrashed\b")
+        ["user", "~User", "trash", "drivefile", "~id"], "sdempty", r"(?<!Not )\bTrashed\b")
     if rc == -1:
         io.out("\nStopped.\n")
         return
@@ -1548,7 +1611,7 @@ def run_old_contacts(io, plan):
             [{"User": r["User"].strip(), "resourceName": r["resourceName"].strip()}
              for r in rows],
             ["user", "~User", "delete", "contacts", "~resourceName"], "oldcontacts",
-            r"\bDeleted\b")
+            r"(?<!Not )\bDeleted\b")
         if rc == -1:
             io.out("\nStopped.\n")
             return
@@ -1664,15 +1727,19 @@ def run_rm_contacts(io, plan):
         if rc == -1:
             io.out("\nStopped.\n")
             return
-        results.append((label, rc, len(re.findall(CONTACT_DONE, "".join(lines)))))
+        text = "".join(lines)
+        results.append((label, rc, len(re.findall(CONTACT_DONE, text)),
+                        rc not in (0, 60) or hidden_failure(rc, text)))         # 3.20
     io.out("\n===== SUMMARY =====\n" + "".join(
         "  %-70s %s\n" % (label[len(CONTACTS_STEP):],
-                          "%d removed" % done if done else
-                          "nothing to remove" if rc in (0, 60) else
-                          "FAILED (exit %s)" % rc)
-        for label, rc, done in results))
+                          "%d removed" % done + (", NOT COMPLETE" if bad else "") if done else
+                          "FAILED (exit %s)" % rc if bad else "nothing to remove")
+        for label, rc, done, bad in results))
+    if any(bad for _l, _r, _d, bad in results):
+        io.out("  GAM could not do this for at least one account: look for 'Failed' or "
+               "'Not ...' in the lines above.\n")
     io.log("RMCONTACTS done: " + "; ".join("%s rc=%s n=%d" % (l, rc, d)
-                                           for l, rc, d in results))
+                                           for l, rc, d, _bad in results))
 
 
 def prepare_contact_clean(values, log_dir):
@@ -1924,7 +1991,7 @@ def run_sheet_protect(io, plan):
             io, plan, ["User", "spreadsheetId", "JSON"],
             [{"User": u, "spreadsheetId": s, "JSON": j} for u, s, j in requests],
             ["user", "~User", "update", "sheet", "~spreadsheetId", "json", "~JSON"],
-            "sheetprotect", r"\bUpdated\b")
+            "sheetprotect", r"(?<!Not )\bUpdated\b")
         if rc == -1:
             io.out("\nStopped.\n")
             return
@@ -1980,7 +2047,7 @@ def run_sheet_protect(io, plan):
         lines = []
         rc = io.stream(["user", plan["owner"], "update", "sheet", files["copy"], "json",
                         "file", plan["work"]], "sheetprotect", collect=lines)
-        ok = rc == 0 and re.search(r"\bUpdated\b", "".join(lines))
+        ok = rc == 0 and re.search(r"(?<!Not )\bUpdated\b", "".join(lines))
         io.out("\n===== %s =====\n  %d protected ranges in the copy now have the original's "
                "editors.\n" % ("DONE" if ok else "SEE THE LINES ABOVE", matched if ok else 0))
         io.log("SHEETPROTECT COPY done: exit %s" % rc)
@@ -2067,7 +2134,7 @@ def run_filter_forwards(io, plan):
         if rc == -1:
             io.out("\nStopped.\n")
             return
-        done = len(re.findall(r"\bDeleted\b", "".join(lines)))
+        done = len(re.findall(r"(?<!Not )\bDeleted\b", "".join(lines)))
         io.out("\n===== SUMMARY =====\n  %d of %d deleted ('Deleted') - see the lines above "
                "for the rest (exit %s).\n" % (done, len(rows), rc))
     finally:
@@ -2101,6 +2168,11 @@ def run_ou_counts(io, plan):
             return
         if number == 1 and rc != 0:
             io.out("\nStopping: the OUs could not be listed (exit %s).\n" % rc)
+            return
+        if rc not in GAM_FINE and not read_csv_rows(argv[2]):
+            # 3.20: without this list every OU would show 0.
+            io.out("\nStopping: this list could not be read (exit %s) - no report was "
+                   "made.\n" % rc)
             return
     heads, rows = ou_counts_report(read_csv_rows(files["ous"]), read_csv_rows(files["users"]),
                                    read_csv_rows(files["cros"]), plan["what"])
@@ -2336,7 +2408,7 @@ def run_sd_writers(io, plan):
     if rc == -1:
         io.out("\nStopped. Whatever was changed is in the record file:\n  %s\n" % record)
         return
-    done = len(re.findall(r"\bUpdated\b", "".join(lines)))
+    done = len(re.findall(r"(?<!Not )\bUpdated\b", "".join(lines)))
     io.out("\n===== SUMMARY =====\n  %d of %d changed ('Updated').\n"
            "  %d other results - see the lines above (exit code %s).\n"
            % (done, len(rows), max(0, len(rows) - done), rc))
@@ -2420,7 +2492,7 @@ def run_unshare(io, plan):
                 return
             rc = rc or rc_now
         text = "".join(lines)
-        done = len(re.findall(r"\bDeleted\b", text))
+        done = len(re.findall(r"(?<!Not )\bDeleted\b", text))
         # "Delete Failed: Does not exist" (checked with real GAM) = the file
         # or that access is already gone - nothing to do.
         gone = len(re.findall(r"Does not exist", text))
@@ -2477,7 +2549,7 @@ def run_reshare(io, plan):
             rc = io.stream(["csv", work] + argv, "reshare " + kind, collect=lines)
             if rc == -1:
                 return
-            added = len(re.findall(r"\bAdded\b", "".join(lines)))
+            added = len(re.findall(r"(?<!Not )\bAdded\b", "".join(lines)))
             results.append((kind, added, len(kind_rows), rc))
         io.out("\n===== SUMMARY =====\n" + "".join(
             "  %d of %d %s put back ('Added')%s\n" % (
@@ -2506,13 +2578,13 @@ def prepare_drive_wipe(values, log_dir):
                          "path, or group email).")
     if findby == "id":
         search = ["print", "filelist", "select", "id:" + fileref,
-                  "showownedby", "me", "fields", "id,name,mimetype,owners"]
+                  "showownedby", "me", "fields", "id,name,mimetype,owners,trashed"]
         what = "file ID " + fileref
     else:
         escaped = fileref.replace("\\", "\\\\").replace("'", "\\'")
+        # 3.20: files in the trash too - their owner can restore them.
         search = ["print", "filelist", "query", "name = '" + escaped + "'",
-                  "showownedby", "me", "excludetrashed",
-                  "fields", "id,name,mimetype,owners"]
+                  "showownedby", "me", "fields", "id,name,mimetype,owners,trashed"]
         what = "files named '" + fileref + "'"
     return {"log_dir": log_dir, "scope_entity": scope_entity,
             "thread_prefix": thread_prefix, "scope_label": label,
@@ -2526,8 +2598,9 @@ def run_drive_wipe(io, plan):
     targets_csv = os.path.join(work_dir, "DeleteTargets.csv")
     io.out("\n===== PHASE 1: SEARCH DRIVES (" + plan["scope_label"] + ") =====\n"
            "Looking for " + what + "\n")
+    lines = []                                   # 3.20: what GAM really did
     rc = io.stream(thread_prefix + ["redirect", "csv", match_csv]
-                   + plan["scope_entity"] + plan["search"], "drive search")
+                   + plan["scope_entity"] + plan["search"], "drive search", collect=lines)
     if rc == -1:
         io.out("\n[canceled - nothing changed]\n")
         return
@@ -2535,7 +2608,8 @@ def run_drive_wipe(io, plan):
         io.out("\n[stopped: search produced no results file - check "
                "authorization and the value]\n")
         return
-    targets, seen, sample = [], set(), []
+    io.out(drive_search_note(rc, "".join(lines)))
+    targets, seen, sample, in_trash = [], set(), [], 0
     with open(match_csv, newline="", encoding="utf-8") as fh:
         for row in csv.DictReader(fh):
             owner = (row.get("Owner") or row.get("User")
@@ -2545,9 +2619,12 @@ def run_drive_wipe(io, plan):
             if owner and fid and (owner, fid) not in seen:
                 seen.add((owner, fid))
                 targets.append((owner, fid))
+                trashed = (row.get("trashed") or "").strip().lower() == "true"
+                in_trash += trashed
                 if len(sample) < 8:
-                    sample.append(name + "  (" + owner + ")")
-    io.out("\nFound " + str(len(targets)) + " owned copy/copies. Evidence: "
+                    sample.append(name + "  (" + owner + (", in the trash)" if trashed else ")"))
+    io.out("\nFound " + str(len(targets)) + " owned copy/copies"
+           + (" (%d of them in the trash)" % in_trash if in_trash else "") + ". Evidence: "
            + match_csv + "\n")
     if not targets:
         io.out("\nNo owned copies matched - nothing to remove. Done.\n")
@@ -2567,13 +2644,21 @@ def run_drive_wipe(io, plan):
     io.out("\n===== PHASE 2: PERMANENTLY DELETE matched copies =====\n")
     # owner is a whole arg (~owner); the id is embedded, so ~~fileid~~.
     # 'purge' permanently deletes (verified: it does not go to Trash).
+    lines = []
     rc = io.stream(thread_prefix + ["csv", targets_csv, "gam", "user", "~owner",
                                     "delete", "drivefile", "id:~~fileid~~", "purge"],
-                   "permanently delete matched files")
+                   "permanently delete matched files", collect=lines)
+    done = lines_done("".join(lines))
     if rc == -1:
+        io.out("\nStopped. GAM confirmed %d of %d deleted file(s). Evidence: %s\n"
+               % (done, len(targets), work_dir))
         return
-    io.out("\n===== DONE ===== Permanently deleted " + str(len(targets))
-           + " file(s). Evidence: " + work_dir + "\n")
+    io.out("\n===== " + ("DONE" if done >= len(targets) else "NOT COMPLETE")
+           + " ===== Permanently deleted " + str(done) + " file(s) (of "
+           + str(len(targets)) + " found)."
+           + ("" if done >= len(targets) else " The others are NOT confirmed and may still be "
+              "there - look at the lines above and run the task again.")
+           + " Evidence: " + work_dir + "\n")
 
 
 # --- Remove access to an OUTSIDE file (removeextaccess) ----------------------
@@ -2612,8 +2697,9 @@ def run_remove_ext_access(io, plan):
     targets_csv = os.path.join(work_dir, "RemoveTargets.csv")
     io.out("\n===== PHASE 1: FIND WHO HAS IT (" + plan["scope_label"] + ") =====\n"
            "Looking for " + what + " that your users can see but do NOT own\n")
+    lines = []                                   # 3.20: what GAM really did
     rc = io.stream(thread_prefix + ["redirect", "csv", match_csv]
-                   + plan["scope_entity"] + plan["search"], "find access")
+                   + plan["scope_entity"] + plan["search"], "find access", collect=lines)
     if rc == -1:
         io.out("\n[canceled - nothing changed]\n")
         return
@@ -2621,6 +2707,7 @@ def run_remove_ext_access(io, plan):
         io.out("\n[stopped: search produced no results file - check "
                "authorization and the value]\n")
         return
+    io.out(drive_search_note(rc, "".join(lines)))
     pairs, seen, sample, extowner = [], set(), [], ""
     with open(match_csv, newline="", encoding="utf-8") as fh:
         for row in csv.DictReader(fh):
@@ -2662,14 +2749,21 @@ def run_remove_ext_access(io, plan):
     # ~user is a whole argument (both the acting user AND the ACL scope, i.e.
     # the user removes their own permission); the file id is embedded in
     # id:... so it uses DOUBLE tildes.
+    lines = []
     rc = io.stream(thread_prefix + ["csv", targets_csv, "gam", "user", "~user",
                                     "delete", "drivefileacl", "id:~~fileid~~", "~user"],
-                   "remove access")
+                   "remove access", collect=lines)
+    done = lines_done("".join(lines))
     if rc == -1:
+        io.out("\nStopped. GAM confirmed %d of %d removal(s). Evidence: %s\n"
+               % (done, len(pairs), work_dir))
         return
-    io.out("\n===== DONE ===== Attempted access removal for " + str(len(pairs))
-           + " user(s). Any that errored were view-only external shares (use the "
-           "investigation tool). Evidence: " + work_dir + "\n")
+    io.out("\n===== " + ("DONE" if done >= len(pairs) else "NOT COMPLETE")
+           + " ===== Access removed: " + str(done) + " of " + str(len(pairs)) + "."
+           + ("" if done >= len(pairs) else " The others can STILL open the file. Most of these are "
+              "view-only outside shares, which GAM cannot remove - use the Admin console's "
+              "Security Investigation Tool for them. The lines above say why.")
+           + " Evidence: " + work_dir + "\n")
 
 
 # --- Staff departure hand-off (handoff) ------------------------------------------
@@ -2722,13 +2816,17 @@ def run_handoff(io, plan):
         if plan["needs_active"] or plan["after"] == HANDOFF_AFTER[0]:
             if was_archived:
                 io.out("\n----- unarchiving -----\n")
-                if io.stream(["update", "user", old, "archived", "off"], "unarchive") != 0:
+                rc = io.stream(["update", "user", old, "archived", "off"], "unarchive")
+                if rc != 0:
+                    changed_archive = rc == -1   # 3.20: Stop can come after GAM did it
                     io.out("Could not unarchive. Stopping.\n")
                     return
                 changed_archive = True
             if was_suspended:
                 io.out("\n----- unsuspending -----\n")
-                if io.stream(["update", "user", old, "suspended", "off"], "unsuspend") != 0:
+                rc = io.stream(["update", "user", old, "suspended", "off"], "unsuspend")
+                if rc != 0:
+                    changed_suspend = rc == -1
                     io.out("Could not unsuspend. Stopping.\n")
                     return
                 changed_suspend = True
@@ -2758,11 +2856,12 @@ def run_handoff(io, plan):
                 return                        # Stop pressed
             if rc != 0 and re.search(r"already exists", out, re.I):
                 rc = "already"
-            if rc == 60 and label.startswith(CONTACTS_STEP):
+            if rc == 60 and label.startswith(CONTACTS_STEP) and not hidden_failure(rc, out):
                 rc = "none"                   # 3.02: no contact held the address
             results.append((label, rc))
         if plan["after"] == HANDOFF_AFTER[2]:
-            io.restore_state(old, changed_suspend, changed_archive)
+            if io.restore_state(old, changed_suspend, changed_archive) is False:
+                results.append(("Put the old account back the way it was", "restore"))
         finished = True
     finally:
         if not finished and (changed_suspend or changed_archive):
@@ -2774,6 +2873,7 @@ def run_handoff(io, plan):
                 "  %-52s %s\n" % (label, "OK" if rc == 0 else
                                   "OK (was already set)" if rc == "already"
                                   else "OK (nothing to remove)" if rc == "none"
+                                  else "FAILED - see ATTENTION above" if rc == "restore"
                                   else "FAILED (exit %s)" % rc)
                 for label, rc in results))
             if any(label.startswith("Drive transfer") and rc == 0
@@ -2838,6 +2938,8 @@ _RETIRE_FAILED = re.compile(r"CrOS Device: ([^,\s]+),(?: Command ID: [^,]*,)? .*
                             r"(.*?)(?: \(\d+/\d+\))?\s*$")
 _RETIRE_COUNT = re.compile(r"\((\d+)/(\d+)\)\s*$")
 RETIRE_PENDING_TEXT = "commands still pending"
+# 3.20: GAM's line for each device that was deprovisioned.
+_RETIRE_DONE = re.compile(r"CrOS Device: [^,\s]+, Deprovisioned\b")
 
 
 def retire_outcome(lines, rows):
@@ -2871,7 +2973,8 @@ def prepare_retire(values, task, log_dir):
     steps = retire_plan(task, values, results)
     summary = ("RETIRE CHROMEBOOKS\n\n%s: %s\n\n"
                "1. POWERWASH - each device is factory reset; all local data is "
-               "wiped (devices that are off do it when they next come online).\n"
+               "wiped. Have the devices on and online: Google does not say whether "
+               "a device that is off still wipes itself after step 2.\n"
                "2. DEPROVISION - removed from management, license freed - only "
                "the devices whose powerwash Google accepted.\n\n"
                "This cannot be undone without re-enrolling each device."
@@ -2882,8 +2985,31 @@ def prepare_retire(values, task, log_dir):
             "check_argv": [argv for _label, argv in steps]}
 
 
+def checked_serials(io, argv):
+    # 3.20: the read-only look-up before a workflow changes Chromebooks by
+    # serial number (see gam_catalog.serial_check_argv). Returns the command to
+    # run (for the devices that were checked), or None = do not go on.
+    check = serial_check_argv(argv)
+    if not check:
+        return argv
+    io.out("\n" + SERIAL_CHECK_NOTE + "\n")
+    code, output = io.capture(check)
+    if io.cancelled():
+        return None
+    ok, text = serial_check_result(output, code, argv)
+    io.out("\n" + text + "\n")
+    return serial_checked_argv(argv, output) if ok else None
+
+
 def run_retire(io, plan):
     steps = plan["steps"]
+    # 3.20: BEFORE the question - a cut-off serial number would wipe and
+    # deprovision every Chromebook whose serial number starts with it.
+    first = checked_serials(io, steps[0][1])
+    if first is None:
+        io.out("\nStopped - no Chromebook was changed.\n")
+        return
+    steps = [(steps[0][0], first)] + steps[1:]
     if not io.confirm(plan["summary"], "RETIRE"):
         io.out("\nCanceled - nothing was changed.\n")
         return
@@ -2925,15 +3051,27 @@ def run_retire(io, plan):
         (" (" + ", ".join("%s: %d" % kv for kv in sorted(states.items())) + ")")
         if states else ""))
     label, argv = steps[1]
+    # 3.20: GAM deprovisions only ONE device unless it is told how many are
+    # expected. Without this, two or more devices were wiped and then kept.
+    argv = argv[:-1] + [str(len(accepted))]
     io.out("\n----- 2 of 2: " + label + " -----\n")
-    rc2 = io.stream(argv, "retire deprovision")
+    lines = []
+    rc2 = io.stream(argv, "retire deprovision", collect=lines)
+    # The number comes from GAM's own lines, not from the plan.
+    done = sum(1 for line in lines if _RETIRE_DONE.search(line))
+    missing = len(accepted) - done
     if rc2 == -1:
         io.out("\nStopped during deprovisioning - see the lines above.\n")
-        return
-    io.out("\n===== DONE =====\n  Powerwash accepted: %d%s; deprovision %s.\n"
-           % (len(accepted), (" of %d" % total) if total else "",
-              "finished" if rc2 == 0 else
-              "reported a problem (exit %s) - see the lines above" % rc2))
+    io.out("\n===== %s =====\n  Powerwash accepted: %d%s; deprovisioned: %d.\n"
+           % ("DONE" if missing <= 0 and rc2 == 0 else "NOT COMPLETE",
+              len(accepted), (" of %d" % total) if total else "", done))
+    if missing > 0:
+        io.out("  ATTENTION: %d device(s) got the powerwash but are STILL MANAGED. See the "
+               "lines above. To finish, use 'BULK: deprovision devices (retire)': Target "
+               "devices by '%s', the file below, column deviceId.\n  %s\n"
+               % (missing, CROS_CSV_LABEL, plan["results"]))
+    io.out("  Before a device leaves the building, check that it shows the setup screen: "
+           "'accepted' means that Google sent the powerwash, not that it has run.\n")
     if refused:
         io.out("  NOT retired: %d - see %s\n" % (len(refused), plan["refused"]))
 
@@ -3445,10 +3583,13 @@ def run_pir_start(io, plan):
                    % (same[0].get("name") or "").strip())
         return
     emails = list(plan["emails"])
+    partly = ""                                    # 3.20: group members not all read
     if cr["scope"]["type"] == "group":
         # A group's USER members (nested groups too), read now.
         mfile = os.path.join(work, "_pirstart_members.csv")
-        mrc = io.stream(pir_group_members_argv(mfile, cr["scope"]["value"]), "pirstart")
+        said = []
+        mrc = io.stream(pir_group_members_argv(mfile, cr["scope"]["value"]), "pirstart",
+                        collect=said)
         if mrc == -1:                                  # M10: Stop, not 'no members'
             _remove_quietly(mfile)
             io.out("\nStopped - nothing was created.\n")
@@ -3464,10 +3605,23 @@ def run_pir_start(io, plan):
         if too_long:
             io.out("\n" + too_long + " Nothing was created.\n")
             return
+        # 3.20: a nested group GAM could not read means people missing from the
+        # search - and nothing said so.
+        if mrc not in GAM_FINE or RunWatch("".join(said)).problems:
+            if not io.confirm("GAM reported a problem while it read the members of %s (exit %s; "
+                              "see the lines above).\n\n%d people were found. OTHERS MAY BE MISSING, "
+                              "and their data would not be searched.\n\nGo on with these %d people?"
+                              % (cr["scope"]["value"], mrc, len(emails), len(emails)), None):
+                io.out("\nCanceled - nothing was created.\n")
+                return
+            partly = ("%s the group's members may not be complete (exit %s) - went on with %d people"
+                      % (_pir_now(), mrc, len(emails)))
     # The admin GAM signs in as - recorded, never logged.
     _rc, who = io.capture(["oauth", "info"])
     rec = pir_record_new(cr, _pir_now(), pir_admin_from(who))
     rec["criteria"]["scope"]["emails"] = emails
+    if partly:
+        rec["steps"].append(partly)
     # 2. The matter.
     matter = _pir_step(io, rec, plan, "Create the Vault matter",
                        pir_matter_argv(cr, _pir_now()[:10]))
@@ -3500,6 +3654,10 @@ def run_pir_start(io, plan):
             total = sum(int(r.get("count")) for r in rows if str(r.get("count") or "").isdigit())
             errors = [r for r in rows if (r.get("error") or "").strip()]
             rec["services"][code]["count"] = total
+            # 3.20: in the record and the summary too, not only on the screen.
+            rec["services"][code]["count_note"] = (
+                "%d account(s) could not be counted: %s" % (len(errors), ", ".join(
+                    (r.get("account") or "?").strip() for r in errors[:20])) if errors else "")
             io.out("  %s: %d messages%s\n" % (pir_label(code), total,
                    " (%d accounts could not be counted)" % len(errors) if errors else ""))
         _pir_save(rec, plan)
@@ -3890,10 +4048,17 @@ def _pir_check_inner(io, plan):
         soon = (" - DOWNLOAD SOON" if isinstance(left, int) and left <= 3
                 and not s["downloaded"] else "")
         count = (row.get("stats.exportedArtifactCount") or "").strip()
+        # 3.20: Vault also says how many items there were to export. Fewer in the
+        # export = items were left out - never "nothing found".
+        whole = (row.get("stats.totalArtifactCount") or "").strip()
+        out_of = int(whole) if whole.isdigit() else 0
+        got = int(count) if count.isdigit() else 0
+        s["left_out"] = max(0, out_of - got) if status == "COMPLETED" else 0
         # 2.91: a finished export with no count found nothing (Vault leaves
         # the count blank) - say so instead of '? items'.
-        empty = status == "COMPLETED" and count in ("", "0")
-        items = "nothing found" if empty else "%s items" % (count or "?")
+        empty = status == "COMPLETED" and count in ("", "0") and not s["left_out"]
+        items = ("ONLY %d of %d items" % (got, out_of) if s["left_out"]
+                 else "nothing found" if empty else "%s items" % (count or "?"))
         io.out("  %-9s %s  (%s, about %s days left%s)\n" % (
             s["label"], words, items, left, soon))
         if status == "COMPLETED" and eid not in {d["export"] for d in s["downloaded"]}:
@@ -3905,6 +4070,11 @@ def _pir_check_inner(io, plan):
             io.out("  %-9s no export yet - use '%s'\n" % (s["label"], kw["finish"]))
     _pir_write_files(rec, folder)                  # (fills in missing checksums)
     _pir_save(rec, save_plan)
+    short = ["%s (%d)" % (s["label"], s["left_out"]) for s in rec["services"].values()
+             if s.get("left_out")]
+    if short:
+        io.out("\nATTENTION: Vault left items out of: %s.\n  Open the matter in Vault > Exports to see "
+               "why, before you hand anything over.\n" % ", ".join(short))
     left = [s["label"] for s in rec["services"].values()
             if s["status"] != "COMPLETED" or not s["downloaded"]]
     io.out("\n===== %s =====\n  Record: %s\n" % (
@@ -3941,9 +4111,13 @@ def run_pir_close(io, plan):
     if not plan["record"]:
         hfile = os.path.join(folder, "_holds.csv")
         os.makedirs(folder, exist_ok=True)
-        io.stream(pir_holds_argv(hfile, matter), "pirclose")
+        hrc = io.stream(pir_holds_argv(hfile, matter), "pirclose")
         holds = [("", r.get("holdId")) for r in read_csv_rows(hfile) if r.get("holdId")]
         _remove_quietly(hfile)
+        if hrc not in (0, 60):               # 3.20: "could not be read" is not "0 holds"
+            io.out("\n%s - nothing was changed.\n" % (
+                "Stopped" if hrc == -1 else "GAM could not list the holds (exit %s; see above)" % hrc))
+            return
     # Review I9: a closed matter's exports cannot be downloaded until it is
     # reopened, and Vault still deletes them 15 days after they were made.
     pending = [s["label"] for s in rec["services"].values() if not s["downloaded"]]
@@ -4096,7 +4270,7 @@ def run_mail_copy(io, plan):
                        + ["gam", "user", dst, "import", "message", "emlfile", "~file",
                           "charset", "~charset", "labels", "~labels"],
                        "mailcopy", collect=lines)
-        done = len(re.findall(r"\bImported\b", "".join(lines)))
+        done = len(re.findall(r"(?<!Not )\bImported\b", "".join(lines)))
         keep_work = rc == -1 or done < len(imports) or bool(missing)
         io.out("\n===== SUMMARY =====\n  %d of %d messages copied into %s under '%s'%s\n"
                % (done, len(imports), dst, plan["parent"],
@@ -4172,6 +4346,68 @@ WORKFLOWS = {
     "bulklicense_csv": (prepare_bulk_license_csv, run_bulk_license_csv, "log_dir"),
     "bulklicense_sheet": (prepare_bulk_license_sheet, run_bulk_license_sheet, "log_dir"),
 }
+
+
+# 3.20: these ended with "DONE" and their counts even when a GAM step had failed - so
+# "0 people clicked the link" could mean that the log was never read. The same for
+# "DONE" after a loop over a list in which every item failed. The workflows that
+# count what really worked are not listed.
+WATCHED_WORKFLOWS = (
+    "sdscan", "findsharing", "sdeach", "sdroles", "sdexpand", "fileroles", "groupcompare",
+    "oucounts", "filterforwards", "mailfroms", "dupfiles", "drivedaily", "driveaccess",
+    "browserexts", "lastgroupmail", "eventattendees", "oldcontacts", "contactclean",
+    "vacationhtml", "sheetprotect", "iptrace", "linkclicks", "lockmany", "foreignsignins",
+    "adminreview", "secreview", "archivecourses", "bulklicense_csv", "bulklicense_sheet")
+GAM_FINE = (0, -1, 60)       # worked / the person pressed Stop / nothing matched
+
+
+class _StepWatch(object):
+    # The front end's io, with one addition: it remembers the steps that failed.
+    def __init__(self, io):
+        self._io, self._step, self.failed, self.codes, self.ended = io, "", [], [], False
+
+    def __getattr__(self, name):
+        return getattr(self._io, name)
+
+    def out(self, text):
+        heading = re.search(r"-{5} (.+?) -{5}", text)
+        if heading:
+            self._step = heading.group(1)
+        # A run that says it stops has already said why.
+        self.ended = self.ended or bool(re.search(r"^\s*\[?(Stopping|Stopped|Canceled)\b", text, re.I))
+        self._io.out(text)
+
+    def stream(self, argv, label, *rest, **kw):
+        lines = rest[0] if rest else kw.get("collect")
+        if lines is None:
+            lines = kw["collect"] = []
+        start = len(lines)
+        rc = self._io.stream(argv, label, *rest, **kw)
+        watch = RunWatch("".join(lines[start:]))
+        if rc not in GAM_FINE or watch.hides(rc):
+            count = ", %d line(s) report a problem:\n" % watch.problems if watch.problems else "\n"
+            self.failed.append("    - %s (exit code %s)%s%s" % (
+                self._step or label, rc, count, "".join("    %s\n" % one for one in watch.first)))
+            self.codes.append("exit %s, %d problems" % (rc, watch.problems))
+        return rc
+
+
+def _watched(run):
+    def watched_run(io, plan):
+        watch = _StepWatch(io)
+        run(watch, plan)
+        if watch.failed and not watch.ended:
+            io.out("\n===== NOT COMPLETE =====\n  GAM reported a problem in:\n%s"
+                   "  The result above has only what GAM could read or do. A count of 0 does "
+                   "NOT mean that there is nothing.\n  Look at the messages of that step.\n"
+                   % "".join(watch.failed))
+            io.log("NOT COMPLETE: " + "; ".join(watch.codes))
+    watched_run.__name__ = run.__name__
+    return watched_run
+
+
+for _name in WATCHED_WORKFLOWS:
+    WORKFLOWS[_name] = (WORKFLOWS[_name][0], _watched(WORKFLOWS[_name][1]), WORKFLOWS[_name][2])
 
 
 def prepare(name, values, log_dir, records_dir, task=None):

@@ -56,7 +56,7 @@ import tkinter as tk           # The GUI toolkit that ships with Python
 from tkinter import ttk, messagebox, filedialog, scrolledtext, simpledialog
 
 APP_NAME = "GAMGUI"
-APP_VERSION = "3.19"
+APP_VERSION = "3.20"
 
 # GitHub repo that publishes GAMGUI releases, and the API endpoint used by the
 # built-in update check. The check only READS this public endpoint (no token).
@@ -399,7 +399,8 @@ from gam_catalog import (
     role_label, parse_privileges, privilege_tokens, new_admin_plan,
     gam_setup_steps, NEWADMIN_PRIVS, OU_SCOPE_TYPES, WIKI_BASE,
     version_tuple, gam_version_needed, classify_command, command_kind_text,
-    parse_gam_commands, syntax_blocks, explain_gam_error,
+    parse_gam_commands, syntax_blocks, explain_gam_error, failure_note, RunWatch,
+    mail_search_note, mail_delete_result,
     make_sh_script, handoff_plan, HANDOFF_AFTER, unshare_plan,
     reshare_commands, UNSHARE_MODES, UNDO_COLUMNS,
     # 2.76 / 2.79
@@ -421,8 +422,10 @@ from gam_catalog import (
     shareddrive_picker, matter_picker, chromebook_picker, search_queries,
     merge_search_rows, SEARCHED_LISTS, calendar_picker, combine_rows,
     known_gam_bug, mail_query, COMPROMISED_CHECKLIST, compromised_plan,
+    serial_check_argv, serial_check_result, serial_checked_argv,           # 3.20
+    SERIAL_CHECK_NOTE, SERIAL_SCRIPT_WARNING, sync_list_warning, SYNC_SCRIPT_WARNING,
     compromised_findings, flagged_signin_ips, IP_TRACE_NAME,
-    compromised_step_state, mailbox_audit_checks,
+    compromised_step_state, compromised_ending, mailbox_audit_checks, mailbox_audit_ending,
     classof_templates, classof_main_and_variants, classof_discover,
     classof_grade_map, classof_plan,
     EMAIL_NO_QUOTES,                 # 3.16: what an email address looks like
@@ -1121,6 +1124,10 @@ class GamGui(tk.Tk):
         if task and task.get("destructive"):
             warnings.append("This task is marked DESTRUCTIVE. A script runs "
                             "WITHOUT asking for confirmation.")
+        if serial_check_argv(argv):                              # 3.20
+            warnings.append(SERIAL_SCRIPT_WARNING)
+        if sync_list_warning(argv):                              # 3.20
+            warnings.append(SYNC_SCRIPT_WARNING)
         if warnings and not messagebox.askyesno(
                 APP_NAME + " - Save as script",
                 "\n\n".join(warnings) + "\n\nSave the script anyway?",
@@ -3577,7 +3584,7 @@ class GamGui(tk.Tk):
                 "1) FIND (read-only):\ngam " + tp
                 + "redirect csv <folder>\\MatchedMessages.csv " + scope
                 + " print messages query " + quote_if_needed(q)
-                + " headers from,to,subject,message-id,date\n\n"
+                + " includespamtrash headers from,to,subject,message-id,date\n\n"
                 "2) After you type DELETE (matched mailboxes only):\ngam " + tp
                 + "csv <folder>\\DeleteTargets.csv gam user ~user delete "
                 "messages query rfc822msgid:~~msgid~~ max_to_delete " + mx
@@ -3625,14 +3632,13 @@ class GamGui(tk.Tk):
             sv = v.get("scopeval", "").strip()
             scope = "all users" if st == "all" else (st + " " + sv)
             finder = ("select id:" + ref if byid
-                      else "query " + quote_if_needed("name = '" + ref + "'")
-                      + " excludetrashed")
+                      else "query " + quote_if_needed("name = '" + ref + "'"))
             self.preview_box.insert("1.0",
                 "This runs two gam commands (find owned copies, then delete):"
                 "\n\n1) FIND (read-only):\ngam " + tp
                 + "redirect csv <folder>\\MatchedFiles.csv " + scope
                 + " print filelist " + finder
-                + " showownedby me fields id,name,mimetype,owners\n\n"
+                + " showownedby me fields id,name,mimetype,owners,trashed\n\n"
                 "2) After you type DELETE (each owned copy, permanent):\ngam "
                 + tp + "csv <folder>\\DeleteTargets.csv gam user ~owner delete "
                 "drivefile id:~~fileid~~ purge")
@@ -3660,7 +3666,7 @@ class GamGui(tk.Tk):
                 "1) FIND (read-only):\ngam " + tp
                 + "redirect csv <Incident folder>\\MatchedMessages.csv "
                 + scope_txt + " print messages query " + quote_if_needed(query)
-                + " headers from,to,subject,message-id,date\n\n"
+                + " includespamtrash headers from,to,subject,message-id,date\n\n"
                 "2) After you type DELETE (matched mailboxes only):\ngam " + tp
                 + "csv <folder>\\DeleteTargets.csv gam user ~user delete "
                 "messages query rfc822msgid:~~msgid~~ max_to_delete " + mx
@@ -4113,11 +4119,16 @@ class GamGui(tk.Tk):
                 popen_kwargs = {}
                 if os.name != "nt":
                     popen_kwargs["start_new_session"] = True
+                # 3.20: Chromebooks changed by serial number - whole serial
+                # numbers only (see gam_catalog.serial_check_argv).
+                run_argv = self._checked_serials(argv, popen_kwargs) if label == "RUN" else argv
+                if run_argv is None:
+                    return
                 # No shell: gam is the direct child and every argv element
                 # reaches it exactly as typed. This is what makes & and
                 # quotes inside subjects/queries safe.
                 proc = subprocess.Popen(
-                    [self.gam_path] + self._domain_prefix() + argv,
+                    [self.gam_path] + self._domain_prefix() + run_argv,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT, # merge errors into one stream
                     text=True, encoding="utf-8", errors="replace",
@@ -4126,9 +4137,11 @@ class GamGui(tk.Tk):
                 # The last 200 lines are kept to explain a failure (2.70);
                 # a big 'print' can be thousands of lines.
                 recent = collections.deque(maxlen=200)
+                watch = RunWatch()               # 3.20: failures the exit code hides
                 for line in proc.stdout:
                     self.output_queue.put(line)
                     recent.append(line)
+                    watch.add(line)
                 proc.wait()
                 self.output_queue.put("\n[exit code " + str(proc.returncode) + "]\n")
                 # A dry run often ends with a non-zero code that is NOT an
@@ -4138,14 +4151,16 @@ class GamGui(tk.Tk):
                     self.output_queue.put(dry_run_note(proc.returncode) + "\n")
                 # A failure gets one plain-English hint when GAM's message is
                 # a common one (see gam_catalog.GAM_ERROR_HELP).
-                if proc.returncode not in (0, None) and not expected:
-                    hint = explain_gam_error("".join(recent))
+                hidden = watch.hides(proc.returncode)
+                if hidden or (proc.returncode not in (0, None) and not expected):
+                    hint = failure_note(proc.returncode, "".join(recent), watch)
                     if hint:
-                        self.output_queue.put("[What this usually means: " + hint + "]\n")
+                        self.output_queue.put(hint + "\n")
                     # 2.97: a sign-in / project problem -> offer Set up GAM.
                     if gam_setup.setup_can_fix("".join(recent)):
                         self.output_queue.put(self._offer_gam_setup)
-                self._log("EXIT: " + str(proc.returncode))
+                self._log("EXIT: " + str(proc.returncode)
+                          + (" - %d line(s) report a problem" % watch.problems if hidden else ""))
             except Exception as exc:
                 self.output_queue.put("ERROR: " + str(exc) + "\n")
                 self._log("ERROR: " + str(exc))
@@ -4154,6 +4169,38 @@ class GamGui(tk.Tk):
                 self.output_queue.put(None)   # sentinel: re-enable Run button
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def _checked_serials(self, argv, popen_kwargs):
+        # 3.20: runs on _launch_gam's worker thread. Returns the command to run:
+        # as it is when it names no serial numbers or changes nothing, else for
+        # the device IDs the read-only look-up found. None = do not run it (a
+        # serial number also matches other Chromebooks, or the look-up failed).
+        # Stop ends the look-up like any command, and then nothing is run.
+        check = serial_check_argv(argv)
+        if not check:
+            return argv
+        self.output_queue.put("[" + SERIAL_CHECK_NOTE + "]\n")
+        proc = subprocess.Popen(
+            [self.gam_path] + self._domain_prefix() + check, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+            creationflags=NO_WINDOW, **popen_kwargs)
+        self.running_proc = proc
+        output = proc.stdout.read()
+        proc.wait()
+        ok, text = serial_check_result(output, proc.returncode, argv)
+        if proc.returncode != 0:
+            hint = explain_gam_error(output)
+            self.output_queue.put(output[-3000:] + "\n" + (
+                "[What this usually means: " + hint + "]\n" if hint else ""))
+            if gam_setup.setup_can_fix(output):
+                self.output_queue.put(self._offer_gam_setup)
+        self.output_queue.put("[" + text + "]\n")
+        self._log("SERIAL CHECK: " + ("OK" if ok else "NOT RUN"))
+        if not ok:
+            return None
+        run_argv = serial_checked_argv(argv, output)
+        self._log("ARGV after the check: " + repr(run_argv))
+        return run_argv
 
     def _workflow_run_line(self, prefix, argv):
         # 2.90: the log line for one workflow command. During a private
@@ -4253,8 +4300,8 @@ class GamGui(tk.Tk):
         # Puts the account back exactly as it was. Runs even if the user hit
         # Stop, so we never leave an account enabled that started disabled.
         # 2.84: shared with the browser version (gam_workflows.restore_state).
-        gam_workflows.restore_state(_DesktopIO(self), user, changed_suspend,
-                                    changed_archive)
+        return gam_workflows.restore_state(_DesktopIO(self), user, changed_suspend,
+                                           changed_archive)
 
     def _run_transfer_drive(self):
         # 2.84: the steps live in gam_workflows (shared with the browser
@@ -5175,8 +5222,7 @@ class GamGui(tk.Tk):
         max_flag = "max_to_delete"
 
         stamp = datetime.datetime.now().strftime("%m-%d-%Y_%H-%M-%S")
-        work_dir = os.path.join(LOG_DIR, "Cleanup_" + stamp)
-        os.makedirs(work_dir, exist_ok=True)
+        work_dir = gam_workflows.new_folder(LOG_DIR, "Cleanup_", stamp)
         match_csv = os.path.join(work_dir, "MatchedMessages.csv")
         targets_csv = os.path.join(work_dir, "DeleteTargets.csv")
 
@@ -5187,12 +5233,14 @@ class GamGui(tk.Tk):
             try:
                 self.output_queue.put("\n===== PHASE 1: SEARCH MAILBOXES ("
                                       + scope_label + ") =====\n")
+                lines = []                       # 3.20: what GAM really did
                 rc = self._stream_gam(
                     thread_prefix + ["redirect", "csv", match_csv]
                     + scope_entity
-                    + ["print", "messages", "query", query,
+                    # 3.20: also copies that Gmail already put in Spam or Trash
+                    + ["print", "messages", "query", query, "includespamtrash",
                        "headers", "from,to,subject,message-id,date"],
-                    "search")
+                    "search", collect=lines)
                 if rc == -1:
                     self.output_queue.put("\n[canceled - nothing changed]\n")
                     return
@@ -5200,6 +5248,7 @@ class GamGui(tk.Tk):
                     self.output_queue.put("\n[stopped: search produced no "
                         "results file - check authorization and the query]\n")
                     return
+                self.output_queue.put(mail_search_note(rc, "".join(lines)))
                 pairs, seen, box = [], set(), set()
                 with open(match_csv, newline="", encoding="utf-8") as fh:
                     for row in csv.DictReader(fh):
@@ -5235,17 +5284,17 @@ class GamGui(tk.Tk):
                     + " (matched mailboxes only) =====\n")
                 # user is a whole argument (~user); the message-id is embedded
                 # in a larger string so it needs DOUBLE tildes (~~msgid~~).
+                lines = []
                 rc = self._stream_gam(
                     thread_prefix + ["csv", targets_csv, "gam", "user", "~user",
                         verb, "messages", "query", "rfc822msgid:~~msgid~~",
                         max_flag, max_n, "doit"],
-                    verb + " from matched mailboxes")
+                    verb + " from matched mailboxes", collect=lines)
                 if rc == -1:
                     return
-                self.output_queue.put("\n===== DONE ===== " + verb.capitalize()
-                    + "d " + str(len(pairs)) + " message(s) from "
-                    + str(len(box)) + " matched mailbox(es); all other "
-                    "mailboxes skipped.\nEvidence: " + work_dir + "\n")
+                self.output_queue.put("\n===== DONE =====\n"
+                    + mail_delete_result("".join(lines), pairs)
+                    + "\nAll other mailboxes were skipped.\nEvidence: " + work_dir + "\n")
             except Exception as exc:
                 self.output_queue.put("\nWORKFLOW ERROR: " + str(exc) + "\n")
                 self._log("targetedcleanup ERROR: " + str(exc))
@@ -5288,12 +5337,15 @@ class GamGui(tk.Tk):
                     "Review each section for anything the user did not set "
                     "up themselves - especially forwarding to an outside "
                     "address or a filter that deletes incoming mail.\n")
+                failed = []                      # 3.20: checks GAM could not do
                 for label, argv in checks:
                     if self.workflow_cancel:
-                        break
+                        failed.append(label + " (stopped)")
+                        continue
                     self.output_queue.put("\n----- " + label + " -----\n")
-                    self._stream_gam(argv, label)
-                self.output_queue.put("\n===== AUDIT COMPLETE =====\n")
+                    if self._stream_gam(argv, label) not in (0, 60):    # 60 = there are none
+                        failed.append(label)
+                self.output_queue.put(mailbox_audit_ending(failed))
             except Exception as exc:
                 self.output_queue.put("\nAUDIT ERROR: " + str(exc) + "\n")
                 self._log("AUDIT ERROR: " + str(exc))
@@ -5355,6 +5407,7 @@ class GamGui(tk.Tk):
                 self.output_queue.put("\n===== COMPROMISED ACCOUNT: " + email + " =====\n"
                                       "Evidence folder: " + folder + "\n")
                 phase = ""
+                results = []                     # 3.20: how each step ended
                 for step_phase, label, argv, name in plan:
                     if self.workflow_cancel:
                         summary.append("STOPPED before: " + label)
@@ -5381,16 +5434,22 @@ class GamGui(tk.Tk):
                                       encoding="utf-8", newline="\r\n") as fh:
                                 fh.write(out)
                     state = compromised_step_state(rc, out)
+                    results.append((step_phase, label, rc))
                     if step_phase == "EVIDENCE":
                         self.output_queue.put("  " + label + ": " + state
                                               + (" -> " + name if name else "") + "\n")
                     else:
                         self.output_queue.put(out if out.endswith("\n") else out + "\n")
+                        self.output_queue.put("  " + label + ": " + state + "\n")
                     summary.append("%-8s %-60s %s%s" % (step_phase, label, state,
                                                          ("  " + name) if name else ""))
                 # 2.89: what the evidence shows (sign-in IPs -> SignInIPs.csv).
                 findings = compromised_findings(folder)
                 self.output_queue.put("\n" + "\n".join(findings) + "\n")
+                ending, trouble = compromised_ending(plan, results)
+                if trouble:
+                    summary[2:2] = ["", trouble]     # near the top, where it is read
+                    self.output_queue.put("\n" + trouble)
                 summary += [""] + findings + ["", COMPROMISED_CHECKLIST]
                 with open(os.path.join(folder, "Summary.txt"), "w", encoding="utf-8",
                           newline="\r\n") as fh:
@@ -5398,7 +5457,7 @@ class GamGui(tk.Tk):
                 with open(os.path.join(folder, "NEXT-STEPS.txt"), "w", encoding="utf-8",
                           newline="\r\n") as fh:
                     fh.write(COMPROMISED_CHECKLIST)
-                self.output_queue.put("\n===== DONE - evidence and Summary.txt in "
+                self.output_queue.put("\n===== " + ending + " - evidence and Summary.txt in "
                                       + folder + " =====\n\n" + COMPROMISED_CHECKLIST)
                 if sender or subject:
                     self.output_queue.put(lambda: self._offer_email_cleanup(sender, subject))
@@ -5515,8 +5574,7 @@ class GamGui(tk.Tk):
 
         # Per-incident evidence folder, timestamped like the batch original.
         stamp = datetime.datetime.now().strftime("%m-%d-%Y_%H-%M-%S")
-        incident_dir = os.path.join(LOG_DIR, "Incident_" + stamp)
-        os.makedirs(incident_dir, exist_ok=True)
+        incident_dir = gam_workflows.new_folder(LOG_DIR, "Incident_", stamp)
         match_csv = os.path.join(incident_dir, "MatchedMessages.csv")
         gmail_csv = os.path.join(incident_dir, "GmailAuditRaw.csv")
         drive_csv = os.path.join(incident_dir, "DriveDownloadRaw.csv")
@@ -5537,7 +5595,8 @@ class GamGui(tk.Tk):
                                       + scope_label + ") =====\n")
                 discovery_argv = (thread_prefix + ["redirect", "csv", match_csv]
                     + scope_entity
-                    + ["print", "messages", "query", query,
+                    # 3.20: also copies that Gmail already put in Spam or Trash
+                    + ["print", "messages", "query", query, "includespamtrash",
                        "headers", "from,to,subject,message-id,date"])
                 # When a Drive sweep is requested, also capture the attachment
                 # file names in the evidence CSV so we can auto-detect them and
@@ -5545,7 +5604,8 @@ class GamGui(tk.Tk):
                 if drivesweep != "off":
                     discovery_argv += ["attachmentnamepattern", ".*",
                                        "showattachments"]
-                rc = self._stream_gam(discovery_argv, "discovery")
+                lines = []                       # 3.20: what GAM really did
+                rc = self._stream_gam(discovery_argv, "discovery", collect=lines)
                 # A domain-wide "all users" operation returns a NONZERO exit
                 # code whenever ANY single mailbox fails the query - and on a
                 # large domain some always do (suspended, unlicensed, or
@@ -5563,13 +5623,11 @@ class GamGui(tk.Tk):
                                           "produced no results file - check "
                                           "authorization and the query]\n")
                     return
-                if rc != 0:
-                    self.output_queue.put(
-                        "\n[note] discovery finished with some per-mailbox "
-                        "errors (rc=%d). This is normal on a large domain - "
-                        "suspended/unlicensed/unprovisioned mailboxes are "
-                        "skipped. Continuing with the messages that were "
-                        "found.\n" % rc)
+                # 3.20: GAM can also end with 0 and still have skipped mailboxes.
+                note = mail_search_note(rc, "".join(lines))
+                self.output_queue.put(note)
+                if note:
+                    summary_lines.append(note.strip())
                 # Parse the evidence CSV. Verified gam headers:
                 # User,threadId,id,From,To,Subject,Message-ID,Date
                 hits = []
@@ -5705,6 +5763,7 @@ class GamGui(tk.Tk):
                 # large domain this touches only the handful of mailboxes that
                 # actually got the message and skips all the rest.
                 self.output_queue.put("\n===== PHASE 3: DELETE =====\n")
+                lines = []
                 pairs = []                       # (user, message-id), de-duped
                 seen_pairs = set()
                 for row in hits:
@@ -5740,10 +5799,11 @@ class GamGui(tk.Tk):
                             "~user", "delete", "messages", "query",
                             "rfc822msgid:~~msgid~~", "max_to_delete", max_del,
                             "doit"],
-                        "delete from matched mailboxes")
+                        "delete from matched mailboxes", collect=lines)
                     if rc == -1:
+                        summary_lines.append("STOPPED while deleting.")
                         return
-                    summary_lines.append("Deleted " + str(len(pairs))
+                    summary_lines.append("Asked GAM to delete " + str(len(pairs))
                         + " message(s) from " + str(matched_boxes)
                         + " matched mailbox(es); all other mailboxes skipped.")
                     summary_lines.append("Delete targets: " + targets_csv)
@@ -5755,21 +5815,26 @@ class GamGui(tk.Tk):
                         thread_prefix + scope_entity
                         + ["delete", "messages", "query", q,
                            "max_to_delete", max_del, "doit"],
-                        "delete by message-id")
+                        "delete by message-id", collect=lines)
                     if rc == -1:
+                        summary_lines.append("STOPPED while deleting.")
                         return
-                    summary_lines.append("Deleted by Message-ID: "
+                    summary_lines.append("Delete by Message-ID: "
                                          + str(len(msgids)) + " id(s).")
                 else:
                     rc = self._stream_gam(
                         thread_prefix + scope_entity
                         + ["delete", "messages", "query",
                            query, "max_to_delete", max_del, "doit"],
-                        "delete by query")
+                        "delete by query", collect=lines)
                     if rc == -1:
+                        summary_lines.append("STOPPED while deleting.")
                         return
-                    summary_lines.append("Deleted by From+Subject query "
+                    summary_lines.append("Delete by From+Subject query "
                                          "(no Message-IDs available).")
+                result = mail_delete_result("".join(lines), pairs)
+                self.output_queue.put("\n" + result + "\n")
+                summary_lines.append(result)
 
                 # ---- Phase 4: Drive attachment removal (trash, recoverable) --
                 if drive_matches:

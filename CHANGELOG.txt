@@ -1,6 +1,212 @@
 ================================================================================
   CHANGELOG - GAMGUI
 ================================================================================
+12-29-2026  v3.20 SAFETY FIXES: SERIAL NUMBERS, ALIASES, OTHER PEOPLE'S FILES.
+                  - FIX: the phishing clean-ups (Find & PERMANENTLY delete
+                    a message, the incident-response workflow) did not
+                    look in Spam and Trash. A harmful message that Gmail
+                    had already put in Spam stayed there. They look there
+                    now, and so do Search messages (preview) and Search
+                    mailboxes (preview): GAM's delete always looked in
+                    Spam and Trash, so it could remove more than the
+                    preview had shown.
+                  - PERMANENTLY delete a file from EVERYONE's Drive, by
+                    name, also finds copies in the trash (their owner
+                    could restore them) and says how many there are. The
+                    text says that Shared Drives are not searched.
+                  - FIX: people who are administrators only through a group
+                    were missing in the Admin role review and in List
+                    admin role assignments (only the group was listed).
+                    Both now list each person and name the group.
+                  - List messages in a Chat space also shows that a
+                    message was deleted, and when (Google never gives its
+                    text). Those rows were left out without a word.
+                  - FIX: Retire Chromebooks wiped two or more devices and
+                    then did not deprovision them: GAM refuses more than
+                    one device unless it is told how many to expect.
+                    GAMGUI now tells it. The end counts the devices that
+                    were really deprovisioned and says NOT COMPLETE if
+                    some are missing.
+                  - FIX: BULK: deprovision devices was refused for the
+                    same reason. It now asks "How many devices at most".
+                    If more are found, nothing is changed.
+                  - FIX: Delete old file revisions deleted nothing when it
+                    found more than one, for the same reason. It now asks
+                    "How many revisions at most". Its text said that the
+                    current version is never removed. That was wrong for
+                    'The newest N', 'All except the oldest N' and
+                    'Everything after'.
+                  - FIX: BULK: unsuspend users with "ALL users" reached
+                    nobody: GAM's "all users" leaves out suspended
+                    accounts. The choice is now "ALL suspended users".
+                  - The other tasks say that "ALL users" leaves suspended
+                    accounts out. The bulk account and license tasks have
+                    a second choice, "ALL users, suspended accounts too".
+                    A license sync with the first choice takes the license
+                    away from suspended accounts; its text now says so.
+                  - How big is a folder and Show a user's folder tree say
+                    that they leave out other people's files, and can
+                    include them. The text said "everything inside it".
+                  - List a user's Google Tasks includes the tasks that
+                    were completed in Google's own apps. List a user's
+                    calendars can include the calendars the user has
+                    hidden, and says that they are left out otherwise.
+                  - The texts no longer promise that a Chromebook that is
+                    off wipes itself after it was deprovisioned. Google
+                    does not say whether it does.
+                  - GAM finds every Chromebook whose serial number STARTS
+                    WITH the text it is given. A serial number that lost
+                    its last character could match dozens of Chromebooks,
+                    and a powerwash, wipe, disable or move then went to
+                    all of them. Retire Chromebooks could wipe and
+                    deprovision them.
+                  - Before a command changes Chromebooks by serial number,
+                    GAMGUI now looks the serial numbers up. If one of them
+                    is cut off, nothing is run and it is named. This
+                    covers the single and bulk tasks, serial numbers in a
+                    CSV file or a Google Sheet, Run for each CSV row,
+                    Retire Chromebooks and typed commands, in the window
+                    and in the browser version. It takes about 15 seconds
+                    longer. The command then runs for the device IDs that
+                    were checked, so GAM does not look a long list up
+                    twice.
+                  - Serial numbers that are not found are listed before
+                    the command runs for the others.
+                  - Save as script warns when the command picks
+                    Chromebooks by serial number: a script does not do
+                    this check.
+                  - Delete user, Delete group and their CSV versions refuse
+                    an address that is only an alias (GAM's
+                    noactionifalias). After a rename, the old address is an
+                    alias of the renamed person, and deleting "it" deleted
+                    that person. GAMGUI explains GAM's message.
+                  - Share, unshare and trash files matching a query change
+                    only files the person owns. GAM's query also finds
+                    files that other people shared with them, and an
+                    editor of a file can change who has access to it. A
+                    new box "Whose files" brings the old way back.
+                  - Remove a bad address from EVERYONE's 'Other contacts':
+                    a complete address removes only that address. It was
+                    used as a pattern, so joe@example.co also removed
+                    joe@example.com. A typed pattern still works.
+                  - Update tasks (rename a user, group or OU, change a
+                    Chromebook's asset tag, and so on) ask for at least
+                    one box. With all of them blank, nothing changed and
+                    it still looked like a success.
+                  - Sync tasks (group members, students, teachers,
+                    licenses) say how many entries the list has before you
+                    confirm. GAM takes an empty list as "nobody": a CSV
+                    file with only its header line empties the group, and
+                    BULK: sync a license takes the license from everyone.
+                    GAMGUI warns about it, also when you save such a
+                    command as a script.
+                  - A serial number that Excel turned into a number
+                    (1.23E+11) is explained: make the column Text and
+                    enter it again.
+                  - Reports made from several GAM lists (who clicked a
+                    phishing link, find sharing, last message of each
+                    group, users and Chromebooks per OU and others) ended
+                    with DONE and a count of 0 even when GAM could not
+                    read a list. They now end with NOT COMPLETE and name
+                    the step.
+                  - RUN FOR EACH CSV ROW, batch files and other runs that
+                    GAM splits up: GAM ends with exit code 0 even when
+                    EVERY row failed, and GAMGUI showed only that 0. It
+                    now ends with NOT EVERYTHING WORKED, how many lines
+                    report a problem, and the first five of them. The same
+                    when exit code 60 (nothing matched, for the last
+                    account) hides an earlier failure. Exit codes 56, 57
+                    and 73 are explained too.
+                  - PHISHING CLEAN-UP (both tasks that delete a message
+                    from many mailboxes): the result and Summary.txt said
+                    "Deleted N message(s)" from the plan, even when GAM
+                    had deleted nothing. They now say what GAM confirmed
+                    and name the mailboxes that are NOT CONFIRMED. After
+                    the search they also name mailboxes that could not be
+                    searched. The browser version saves this as
+                    DeleteResult.txt.
+                  - PERMANENTLY DELETE A FILE FROM EVERYONE'S DRIVE and
+                    REMOVE ACCESS TO AN OUTSIDE FILE did the same: they
+                    now count what GAM confirmed, and say NOT COMPLETE
+                    when a file or a person is left.
+                  - MOVE A USER'S DRIVE INTO A NEW SHARED DRIVE: the last
+                    step, removing the old user, never worked. GAM refused
+                    the command and the task said DONE, so the person who
+                    left STAYED MANAGER. Fixed. Check Shared Drives made
+                    with this task: "List members of a Shared Drive". The
+                    old user is only removed once the new user is a
+                    manager, the task ends with a list of who has access,
+                    and it says NOT COMPLETE when a step failed.
+                  - SAVE AS SCRIPT: scripts wrote "exit code 0" and "Done"
+                    after a list run in which every row had failed. New
+                    scripts count the lines that report a problem and add
+                    NOT EVERYTHING WORKED to the log. Save older ones
+                    again to get this.
+                  - RESPOND TO A COMPROMISED ACCOUNT ended with DONE even
+                    when blocking the sign-in or signing out had failed.
+                    It now says ATTENTION, THE ACCOUNT MAY STILL BE OPEN,
+                    names the step, and puts it at the top of
+                    Summary.txt. It also lists evidence that is missing.
+                  - MAILBOX TAKEOVER AUDIT: AUDIT NOT COMPLETE when GAM
+                    could not do one of the checks. It always said
+                    COMPLETE, and an empty section looked like "nothing
+                    found".
+                  - PUBLIC INFORMATION REQUESTS and VAULT MATTERS: an
+                    export with fewer items than Vault found now says so
+                    (a blank count was "nothing found"); a group whose
+                    members could not all be read asks before it goes
+                    on; accounts Vault could not count are in the
+                    record; Close stops when the holds cannot be
+                    listed (it said "0 holds" and closed the matter).
+                  - SUSPENDED ACCOUNTS: tasks that switch a suspended or
+                    archived account on for the run (Transfer Drive, the
+                    Shared Drive move, the hand-off, Copy mail) never
+                    checked that it was suspended again. They now check,
+                    try twice, and say ATTENTION when the account is still
+                    active. Stop during "unsuspending" now puts it back.
+                  - TRANSFER DRIVE said "TRANSFER COMPLETE" even when it
+                    had stopped before the transfer.
+                  - ARCHIVE ALL CLASSROOMS and the two BULK LICENSE tasks
+                    ended with DONE even when every change failed (no
+                    licenses left, for example). They now end with NOT
+                    COMPLETE and the first five problems.
+                  - Summaries counted GAM's "Not Deleted" as deleted (also
+                    Not Added, Not Updated, Not Trashed).
+                  - Remove a person from everyone's contacts: the summary
+                    says NOT COMPLETE when GAM failed for some accounts,
+                    instead of only how many were removed. The same for
+                    this step of the staff hand-off.
+                  - A bulk task whose scope is missing stops. Before, a
+                    missing scope meant everyone. The forms always send a
+                    choice, so this is a second lock on the door.
+                  - Delete empty folders: the text now says that the
+                    folders are deleted for good, not moved to the trash.
+                    Permanently purge a trashed file: GAM does not check
+                    that the file is in the trash. The text and the "Are
+                    you sure?" question now say so.
+                    Also clearer: deleting labels, marking as spam, and
+                    wiping the users from a Chromebook.
+                  - After a Drive transfer GAM can end with an error code
+                    and many "Permission ID ... Does not exist" lines
+                    although every file arrived. GAMGUI said "check the
+                    spelling". It now explains that these lines are only
+                    about the old owner's leftover access. Also explained:
+                    an expired sign-in, a missing approval for the service
+                    account, and GAM running out of memory.
+                  - The browser version explains a failed command too; it
+                    showed only GAM's message. In both versions the exit
+                    codes 50, 51 and 60 get a line that says what they
+                    mean (60: nothing matched).
+                  - Date boxes also take MM-DD-YYYY.
+                  - Show security & admin alerts: a date box. The filter
+                    example in its text was refused by Google (the date
+                    needs quotes), and without a date the list can take
+                    minutes. Find devices (query): the example sync:.. was
+                    refused too; it needs a date.
+                  - Corrected the task counts and the note about passwords
+                    in the log in README.txt, README.md and
+                    HOW-TO-GUIDE.txt.
+                  - Test: tests/test_v320_wholeserials.py.
 12-29-2026  v3.19 GAM 7.57.04 AND 7.57.05: LICENSES, LOGS, COMMENTS.
                   - The license boxes and the License column of a CSV file
                     accept the seven products GAM added: Google Voice SIP

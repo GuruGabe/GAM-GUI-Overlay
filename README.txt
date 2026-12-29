@@ -1,5 +1,5 @@
 ================================================================================
-  GAMGUI 2.90 - A GRAPHICAL FRONT-END FOR GAM7
+  GAMGUI - A GRAPHICAL FRONT-END FOR GAM7
   Author: Gabriel Clifton
 ================================================================================
 
@@ -10,7 +10,7 @@
 1. WHAT THIS PROGRAM DOES
    GAMGUI is a point-and-click front end for GAM7, the command line tool for
    Google Workspace administration (https://github.com/GAM-team/GAM).
-   It presents over 710 admin tasks as fill-in-the-blank forms across 38
+   It presents almost 900 admin tasks as fill-in-the-blank forms across 41
    categories, plus a "Run ANY GAM command (advanced)" console that accepts
    any GAM command not built into a form. You get GAM's power without
    memorizing commands. It is built for anyone who uses GAM - schools,
@@ -20,10 +20,13 @@
    Org Units, Domains & Domain Aliases, Chromebooks, Chrome Browsers &
    Policies, Gmail, Calendars, Drive,
    Shared Drives, Classroom, Google Meet, Google Forms, Google Chat, Google
-   Tasks & Keep, Google Sheets & Docs, Licenses, Vault, Mobile Devices, Cloud Identity Devices, Custom Schemas, Contacts,
+   Tasks & Keep, Google Sheets & Docs, Licenses, Vault, Public Information
+   Requests, Mobile Devices, Cloud Identity Devices, Custom Schemas, Contacts,
    Admin Roles & Privileges, Data Transfers, Reseller / Channel, Marketing &
-   Analytics, Chrome Printers, Buildings/Features/Rooms, Customer/Settings,
-   Reports, Security, Access & Identity (SSO, CAA, Policies), Email Cleanup, Bulk/Batch, and Diagnostics.
+   Analytics, Chrome Printers, Buildings, Features & Rooms, Customer /
+   Settings, Reports, Security, Access & Identity (SSO, CAA, Policies),
+   Compromised Account, Email Cleanup, GAM Scripts (Ross Scroggs), Bulk /
+   Batch, and Diagnostics.
 
    Not covered, because GAM itself does not manage them: Google Voice (only
    its license SKUs, which ARE covered under Licenses), Google Sites, and
@@ -627,7 +630,10 @@
        GAM path line you can edit, and a log at Logs\<script name>.log next
        to the script (MM-DD-YYYY HH:MM:SS start/end lines, GAM's output, and
        the exit code). The script exits with GAM's exit code, so Task
-       Scheduler can report failures. CRLF line endings.
+       Scheduler can report failures. CRLF line endings. 3.20: GAM ends with
+       0 after a run over a list even when rows failed, so the script counts
+       the lines that report a problem and adds NOT EVERYTHING WORKED to the
+       log and the window.
      - macOS / Linux: a .sh (bash) with the same logging; schedule with cron.
      - Special characters (& | < > ^ % quotes) are escaped so cmd.exe passes
        every argument to GAM unchanged - proven by running generated scripts
@@ -2010,10 +2016,9 @@
    'backupcodes' and delete or edit those files.
 
    Logs\GAMGUI_MM-DD-YYYY_HH-MM-SS.log - one per session. Contains timestamps,
-   every command run, all output, and exit codes. Note that a password you type
-   into a "create user ... password X" form WILL appear in the log and on
-   screen - prefer the random-password option (GAM generates it server-side),
-   and treat any CSV that contains plaintext passwords as sensitive: store it
+   every command run, all output, and exit codes. A password you type is written
+   to the log as ******** but you can read it on screen in the form and the
+   command preview. Treat any CSV that contains plaintext passwords as sensitive: store it
    safely and delete it after provisioning. Keep or purge logs per your
    organization's retention practice.
 

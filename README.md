@@ -195,6 +195,10 @@ documentation if you want to go deeper.
   a whole cart, OU, search query, or **a list of serial numbers in a CSV file
   or a Google Sheet** (3.00) in one pass, and **import asset tags from a
   CSV**.
+- **Cut-off serial numbers are caught (3.20):** GAM finds every Chromebook
+  whose serial number *starts with* the text it is given. Before a command
+  changes Chromebooks by serial number, GAMGUI looks them up, and runs nothing
+  if one of them is cut off.
 - **Device health:** **telemetry** for one Chromebook (battery health, storage,
   CPU, memory), the result of a remote command, and a device count for any OU
   or query.
@@ -1069,7 +1073,7 @@ copy - never a portable copy that other users could have changed.
 
 ## The task list at a glance
 
-**Over 710 built-in tasks across 38 categories** (v2.43), plus the completeness
+**Almost 900 built-in tasks across 41 categories**, plus the completeness
 extras below. Use the **search box** at the top-left to find any command fast.
 
 Many categories include **BULK** tasks that act on many objects at once. They
